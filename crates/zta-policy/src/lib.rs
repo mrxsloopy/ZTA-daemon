@@ -38,8 +38,8 @@ pub enum CertStatus {
         trusted_ca: String,
         //allowed_scope: Vec<String>, realized in evaulate
     },
-    Expired { expired_at: u64, reason: String },  /// Unix timestamp
-    Revoked { revoked_at: u64, reason: String },
+    Expired { expired_at: i64, reason: String },  /// Unix timestamp
+    Revoked { revoked_at: i64, reason: String },
     Unknown,
 }
 
