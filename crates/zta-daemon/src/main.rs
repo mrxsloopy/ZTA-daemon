@@ -1,5 +1,6 @@
 #![warn(clippy::pedantic)]
 mod config;
+mod identity;
 use clap::Parser;
 use std::path::PathBuf;
 use crate::config::load_policy;
@@ -17,7 +18,7 @@ struct Args {
     #[arg(short, long, value_name = "127.0.0.1:8080")]
     bind: Option<String>,
 }
-fn main() {
+    fn main() {
     let args = Args::parse();
     // NOTE: clap treats non-Option fields as required arguments
     // If '--config' is missing, clap exits before main() runs (prints usage + error)
