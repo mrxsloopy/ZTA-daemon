@@ -7,18 +7,9 @@ use x509_parser::error::{PEMError, X509Error};
 use x509_parser::pem::parse_x509_pem;
 use x509_parser::asn1_rs as Asn1Err;
 
-// --- Identity structures ---
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParsedCert {
-    pub id_cn: String,
-    pub role_ou: String,
-    pub fingerprint: String,
-    pub not_before: i64,
-    pub not_after: i64,
-}
-
 // --- Identity Errors ---
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum IdentityError {
     Io(std::io::Error),
     Parse(X509Error),
@@ -72,7 +63,20 @@ impl From<Asn1Err::Err<X509Error>> for IdentityError {
     }
 }
 
+// --- Parse String OU to enum Role ---
+#[allow(dead_code)]
+fn parse_role(ou: &str) -> Result<Role, IdentityError> {
+    match ou.trim() {
+        "admin" => Ok(Role::Admin),
+        "employee" => Ok(Role::Employee),
+        "serviceaccount" => Ok(Role::ServiceAccount),
+        "contractor" => Ok(Role::Contractor),
+        other => Err(IdentityError::InvalidRole(other.to_string())),
+    }
+}
+
 // Main function: cert + CRL → Subject
+#[allow(dead_code)]
 pub fn load_identity(
     cert_path: impl AsRef<std::path::Path>,
     crl_path: impl AsRef<std::path::Path>,
@@ -83,7 +87,7 @@ pub fn load_identity(
 
     // NOTE: For MVP we use .txt CRL file, not X.509
 
-    // Parsing raw bytes (removing thr PEM wrapper) & get cert
+    // Parsing raw bytes (removing the PEM wrapper) & get cert
     let (_, cert_pem) = parse_x509_pem(&cert_data)?;
     let cert = cert_pem.parse_x509()?;
 
@@ -99,18 +103,16 @@ pub fn load_identity(
     }
 
     // --- Get CN, OU, dates, fingerprint ---
-    let cn = cert.subject()
+    let cn: String = cert.subject()
         .iter_common_name()
         .next()
         .and_then(|cn| cn.as_str().ok())
         .ok_or_else(|| IdentityError::MissingField("CN".to_string()))?
         .to_string();
     
-    let ou = cert.subject()
+    let ou: String = cert.subject()
         .iter_organizational_unit()
-        //.filter_map(|ou| ou.as_str().ok())
         .find_map(|ou| ou.as_str().ok())
-        //.next()
         .ok_or_else(|| IdentityError::MissingField("OU".to_string()))?
         .to_string();
     
@@ -121,16 +123,13 @@ pub fn load_identity(
     let fingerprint = HEXLOWER.encode(&hash);
     let is_revoked = revoked_fingerprint.contains(&fingerprint);
 
-    // --- Parse String OU to enum Role ---
-    fn parse_role(ou: &str) -> Result<Role, IdentityError> {
-        match ou.trim() {
-            "admin" => Ok(Role::Admin),
-            "employee" => Ok(Role::Employee),
-            "serviceaccount" => Ok(Role::ServiceAccount),
-            "contractor" => Ok(Role::Contractor),
-            other => Err(IdentityError::InvalidRole(other.to_string())),
-        }
-    }
+    // Trusted CA (Issuer & CN)
+    let trusted_ca = cert.issuer()
+        .iter_common_name()
+        .next()
+        .and_then(|cn| cn.as_str().ok())
+        .unwrap_or("Unknown CA")
+        .to_string();
 
     // --- Get current time ---
     let now = std::time::SystemTime::now()
@@ -144,7 +143,7 @@ pub fn load_identity(
     } else if not_after < now {
         CertStatus::Expired { expired_at: not_after, reason: "certificate expired".to_string() }
     } else if not_before <= now && not_after >= now {
-        CertStatus::Valid { expires_in_secs: (not_after - now).cast_unsigned(), fingerprint, trusted_ca: "ZTA Demo Root CA".to_string() }
+        CertStatus::Valid { expires_in_secs: (not_after - now).cast_unsigned(), fingerprint, trusted_ca }
     } else {
         CertStatus::Unknown
     };
@@ -152,7 +151,7 @@ pub fn load_identity(
     // Get role from parser function (OU: String -> Role)
     let role = parse_role(&ou)?;    
 
-    // Assemmbly Subject
+    // Assembly Subject
     let subject = Subject {
         id: cn,
         role,
@@ -161,4 +160,62 @@ pub fn load_identity(
 
     // Subject ready
     Ok(subject)
+}
+
+
+// --- Tests ---
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use super::*;
+
+    // Fabrics
+    fn certs_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lab/certs")
+    }
+    fn cert_path(file_name: &str) -> PathBuf {
+        certs_dir().join(file_name)
+    }
+    fn crl_path() -> PathBuf {
+        certs_dir().join("crl.txt")
+    }
+
+    #[test]
+    fn alice_has_valid_cert() {
+        let subject = &load_identity(cert_path("alice.pem"), crl_path()).unwrap();
+        assert_eq!(subject.id, "alice");
+        assert_eq!(subject.role, Role::Employee);
+        assert!(matches!(subject.cert, CertStatus::Valid { .. }));
+    }
+
+    #[test]
+    fn admin_has_valid_cert() {
+        let subject = &load_identity(cert_path("admin.pem"), crl_path()).unwrap();
+        assert_eq!(subject.id, "admin");
+        assert_eq!(subject.role, Role::Admin);
+        assert!(matches!(subject.cert, CertStatus::Valid { .. }));
+    }
+
+    #[test]
+    fn dan_has_revoked_cert() {
+        let subject = &load_identity(cert_path("dan-revoked.pem"), crl_path()).unwrap();
+        assert_eq!(subject.id, "dan");
+        assert_eq!(subject.role, Role::Contractor);
+        assert!(matches!(subject.cert, CertStatus::Revoked { .. }));
+    }
+
+    #[test]
+    fn bob_has_expired_cert() {
+        let subject = &load_identity(cert_path("bob-expired.pem"), crl_path()).unwrap();
+        assert_eq!(subject.id, "bob");
+        assert_eq!(subject.role, Role::Employee);
+        assert!(matches!(subject.cert, CertStatus::Expired { .. }));
+    }
+
+    #[test]
+    fn unknown_cert() {
+        let subject = &load_identity(cert_path("unknown.pem"), crl_path()).unwrap();
+        assert_eq!(subject.id, "unknown-user");
+        assert!(matches!(subject.cert, CertStatus::Unknown));
+    }
 }
