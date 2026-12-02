@@ -1,9 +1,9 @@
 //--- PDP-core ---
 #![warn(clippy::pedantic)]
 use std::collections::HashMap;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-// --- main struct Subject ---
+// --- Subject ---
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Subject {
     pub id: String,
@@ -11,7 +11,7 @@ pub struct Subject {
     pub cert: CertStatus,
 }
 
-// --- main struct AccessRequest ---
+// --- AccessRequest ---
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessRequest {
     pub subject: Subject,
@@ -20,7 +20,7 @@ pub struct AccessRequest {
 }
 
 // --- Role ---
-#[derive(Debug, Clone, PartialEq, Hash, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Hash, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]  // "employee" -> Role::Employee
 pub enum Role {
     Admin,
@@ -70,7 +70,7 @@ pub enum RiskSignal {
 }
 
 // --- Sensitivity to a specific resource ---
-#[derive(Debug, Clone, PartialEq, Hash, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Hash, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Sensitivity {
     Public,
@@ -79,7 +79,7 @@ pub enum Sensitivity {
 }
 
 // --- Subjects actions ---
-#[derive(Debug, Clone, Copy, PartialEq, Hash, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Hash, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ActionKind {
     Read,
@@ -89,7 +89,7 @@ pub enum ActionKind {
 }
 
 /// --- Decision of PDP (then sent to PEP)
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Decision {
     Allow { ttl_secs: u64, auth_level: AuthLevel },
     Deny { reason: DenyReason },
@@ -97,14 +97,14 @@ pub enum Decision {
 }
 
 // --- Authorization ---
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum AuthLevel {
     SingleFactor,
     MultiFactor,
 }
 
 // --- Rejection message (reason to SOC) ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum DenyReason {
     SuspiciousActivity,
     InvalidCert,
@@ -123,7 +123,7 @@ impl DenyReason {
 }
 
 // --- Honeypot ---
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Honeypot {
     pub id: String,
     pub fake_address: String,
@@ -210,7 +210,6 @@ pub fn evaluate(request: &AccessRequest, policy: &Policy) -> Decision {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     // --- Builders ---
     // Policy with rules
     fn policy() -> Policy { Policy::demo() }
