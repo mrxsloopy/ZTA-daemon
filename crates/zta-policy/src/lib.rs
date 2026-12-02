@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 // --- Subject ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Subject {
     pub id: String,
     pub role: Role,
@@ -30,7 +30,7 @@ pub enum Role {
 }
 
 // --- Certificate status ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CertStatus {
     Valid {
         expires_in_secs: u64,  // How much is left
@@ -44,14 +44,14 @@ pub enum CertStatus {
 }
 
 // --- Fictitious resource  ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resource {
     pub name: String,
     pub sensitivity: Sensitivity,
 }
 
 // --- Authorization Context ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestContext {
     pub action: ActionKind,
     pub request_id: String,
@@ -63,7 +63,7 @@ pub struct RequestContext {
     */
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RiskSignal {
     Normal,
     RepeatedFailures { count: u32 }
@@ -89,7 +89,8 @@ pub enum ActionKind {
 }
 
 /// --- Decision of PDP (then sent to PEP)
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "decision", rename_all = "snake_case")]
 pub enum Decision {
     Allow { ttl_secs: u64, auth_level: AuthLevel },
     Deny { reason: DenyReason },
@@ -97,14 +98,14 @@ pub enum Decision {
 }
 
 // --- Authorization ---
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthLevel {
     SingleFactor,
     MultiFactor,
 }
 
 // --- Rejection message (reason to SOC) ---
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DenyReason {
     SuspiciousActivity,
     InvalidCert,

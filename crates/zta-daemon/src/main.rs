@@ -1,6 +1,7 @@
 #![warn(clippy::pedantic)]
 mod config;
 mod identity;
+mod api;
 use clap::Parser;
 use std::path::PathBuf;
 use crate::config::load_policy;
