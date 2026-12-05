@@ -2,9 +2,11 @@
 mod config;
 mod identity;
 mod api;
+use axum::serve;
 use clap::Parser;
-use std::path::PathBuf;
-use crate::config::load_policy;
+use tokio::net::TcpListener;
+use std::{path::PathBuf, sync::Arc};
+use crate::{api::AppState, config::load_policy};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PDP daemon")]
@@ -19,7 +21,8 @@ struct Args {
     #[arg(short, long, value_name = "127.0.0.1:8080")]
     bind: Option<String>,
 }
-    fn main() {
+#[tokio::main]
+async fn main() {
     let args = Args::parse();
     // NOTE: clap treats non-Option fields as required arguments
     // If '--config' is missing, clap exits before main() runs (prints usage + error)
@@ -40,4 +43,19 @@ struct Args {
         },
     };
     println!("policy loaded: {policy:?}");
+
+    // --- Assembling AppState ---
+    let appstate = AppState { policy: Arc::new(policy), };
+
+    // Assembling Router
+    let app = api::router(appstate);
+
+    // TODO: replace '.unwrap' with error handling using 'Result'
+
+    // TCP Listener (only localhost, for MVP)
+    let listener = TcpListener::bind("127.0.0.1:9443").await.unwrap();
+    println!("PDP daemon listening on 127.0.0.1:9443");
+
+    // Start server
+    serve(listener, app).await.unwrap();
 }
