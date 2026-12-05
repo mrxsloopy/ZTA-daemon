@@ -12,7 +12,7 @@ pub struct Subject {
 }
 
 // --- AccessRequest ---
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccessRequest {
     pub subject: Subject,
     pub resource: Resource,
@@ -31,6 +31,7 @@ pub enum Role {
 
 // --- Certificate status ---
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum CertStatus {
     Valid {
         expires_in_secs: u64,  // How much is left
@@ -64,6 +65,7 @@ pub struct RequestContext {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "risk", rename_all = "snake_case")]
 pub enum RiskSignal {
     Normal,
     RepeatedFailures { count: u32 }
