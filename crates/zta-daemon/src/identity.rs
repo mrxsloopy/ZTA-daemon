@@ -1,5 +1,6 @@
 #![warn(clippy::pedantic)]
 use std::collections::HashSet;
+use std::path::Path;
 use data_encoding::HEXLOWER;
 use sha2::{Sha256, Digest};
 use zta_policy::{Subject, Role, CertStatus};
@@ -64,7 +65,6 @@ impl From<Asn1Err::Err<X509Error>> for IdentityError {
 }
 
 // --- Parse String OU to enum Role ---
-#[allow(dead_code)]
 fn parse_role(ou: &str) -> Result<Role, IdentityError> {
     match ou.trim() {
         "admin" => Ok(Role::Admin),
@@ -75,32 +75,36 @@ fn parse_role(ou: &str) -> Result<Role, IdentityError> {
     }
 }
 
-// Main function: cert + CRL → Subject
-#[allow(dead_code)]
-pub fn load_identity(
-    cert_path: impl AsRef<std::path::Path>,
-    crl_path: impl AsRef<std::path::Path>,
-) -> Result<Subject, IdentityError> {
-    // Read PEM & CRL text file
-    let cert_data = std::fs::read(cert_path.as_ref())?;
-    let crl_data = std::fs::read_to_string(crl_path.as_ref())?;  
+pub struct CrlSet(HashSet<String>);  // basic encapsulation 'newtype' pattern
 
+impl CrlSet {
+    // --- Load CRL & extract revoked fingerprint
     // NOTE: For MVP we use .txt CRL file, not X.509
-
-    // Parsing raw bytes (removing the PEM wrapper) & get cert
-    let (_, cert_pem) = parse_x509_pem(&cert_data)?;
-    let cert = cert_pem.parse_x509()?;
-
-    // Load revoked CRL from file
-    let mut revoked_fingerprint = HashSet::new();
-    for line in crl_data.lines() {
-        let clean_line = line.trim();
-
-        if clean_line.is_empty() || clean_line.starts_with('#') {
-            continue;
+    pub fn load(path: impl AsRef<Path>) -> Result<Self, IdentityError> {
+        let crl_data = std::fs::read_to_string(path.as_ref())?;
+        let mut revoked_fingerprint = HashSet::new();
+        for line in crl_data.lines() {
+            let clean_line = line.trim();
+            if clean_line.is_empty() || clean_line.starts_with('#') {
+                continue;
+            }
+            revoked_fingerprint.insert(clean_line.replace(':', "").to_lowercase());
         }
-        revoked_fingerprint.insert(clean_line.replace(':', "").to_lowercase());
+        Ok(CrlSet(revoked_fingerprint))
     }
+
+    // --- Summarize & check contains (from load) ---
+    #[must_use]
+    pub fn contains(&self, fingerprint: &str) -> bool {
+        self.0.contains(&fingerprint.replace(':', "").to_lowercase())  // pattern 'newtype -> self.0 -> CrlSet'
+    }
+}
+
+// Main function: cert + CRL → Subject
+pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError> {
+    // --- Parsing raw bytes (removing the PEM wrapper) & get cert ---
+    let (_, pem) = parse_x509_pem(cert_pem)?;
+    let cert = pem.parse_x509()?;
 
     // --- Get CN, OU, dates, fingerprint ---
     let cn: String = cert.subject()
@@ -119,9 +123,9 @@ pub fn load_identity(
     let not_before: i64 = cert.validity().not_before.timestamp();
     let not_after: i64 = cert.validity().not_after.timestamp();
 
-    let hash = Sha256::digest(&cert_pem.contents);
+    let hash = Sha256::digest(&pem.contents);
     let fingerprint = HEXLOWER.encode(&hash);
-    let is_revoked = revoked_fingerprint.contains(&fingerprint);
+    let is_revoked = crl.contains(&fingerprint);
 
     // Trusted CA (Issuer & CN)
     let trusted_ca = cert.issuer()
@@ -160,6 +164,18 @@ pub fn load_identity(
 
     // Subject ready
     Ok(subject)
+}
+
+#[allow(dead_code)]
+// NOTE: Set up cli 'zta-daemon inspect <cert>' based on 'load_identity', now used it test's
+pub fn load_identity(
+    cert_path: impl AsRef<Path>,
+    crl_path: impl AsRef<Path>,
+) -> Result<Subject, IdentityError> {
+    // Read PEM & CRL text file
+    let cert_data = std::fs::read(cert_path.as_ref())?;
+    let crl = CrlSet::load(crl_path)?;
+    parse_identity(&cert_data, &crl)
 }
 
 
@@ -217,5 +233,12 @@ mod tests {
         let subject = &load_identity(cert_path("unknown.pem"), crl_path()).unwrap();
         assert_eq!(subject.id, "unknown-user");
         assert!(matches!(subject.cert, CertStatus::Unknown));
+    }
+
+    #[test]
+    fn contains_normalizes_colons_and_case() {
+        let crl = CrlSet(HashSet::from(["aabbcc".to_string()]));
+        assert!(crl.contains("AA:BB:CC"));
+        assert!(!crl.contains("aa:bb:dd"));
     }
 }

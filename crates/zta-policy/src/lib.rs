@@ -101,6 +101,7 @@ pub enum Decision {
 
 // --- Authorization ---
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum AuthLevel {
     SingleFactor,
     MultiFactor,
@@ -108,6 +109,7 @@ pub enum AuthLevel {
 
 // --- Rejection message (reason to SOC) ---
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum DenyReason {
     SuspiciousActivity,
     InvalidCert,
