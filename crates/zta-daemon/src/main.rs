@@ -5,8 +5,8 @@ mod api;
 use axum::serve;
 use clap::Parser;
 use tokio::net::TcpListener;
-use std::{path::PathBuf, sync::Arc};
-use crate::{api::AppState, config::load_policy};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use crate::{api::AppState, config::load_policy, identity::CrlSet};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PDP daemon")]
@@ -17,24 +17,21 @@ struct Args {
     #[arg(short, long, value_name = "daemon.toml")]
     config: PathBuf,  // no Option<>
 
+    /// Path to the CRL file with revoked fingerprints
+    #[arg(long, value_name = "crl.txt")]
+    crl: PathBuf,
+
     /// The address and port on which the daemon will run
-    #[arg(short, long, value_name = "127.0.0.1:8080")]
-    bind: Option<String>,
+    #[arg(short, long, value_name = "IP:PORT", default_value = "127.0.0.1:9443")]
+    bind: SocketAddr,
 }
 #[tokio::main]
-async fn main() {
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     // NOTE: clap treats non-Option fields as required arguments
     // If '--config' is missing, clap exits before main() runs (prints usage + error)
 
-    /*let config_path = match &args.config {
-        Some(path) => path,
-        None => {
-            eprintln!("config is required");
-            std::process::exit(1);
-        } 
-    };*/
-
+    // --- Load policy ---
     let policy = match load_policy(&args.config) {
         Ok(p) => p,
         Err(e) => {
@@ -44,18 +41,27 @@ async fn main() {
     };
     println!("policy loaded: {policy:?}");
 
+    // --- Load CRL ---
+    let crl = match CrlSet::load(&args.crl) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("crl upload error: {e}");
+            std::process::exit(1);
+        }
+    };
+    
     // --- Assembling AppState ---
-    let appstate = AppState { policy: Arc::new(policy), };
+    let appstate = AppState { policy: Arc::new(policy), crl: Arc::new(crl) };
 
     // Assembling Router
     let app = api::router(appstate);
 
-    // TODO: replace '.unwrap' with error handling using 'Result'
-
     // TCP Listener (only localhost, for MVP)
-    let listener = TcpListener::bind("127.0.0.1:9443").await.unwrap();
-    println!("PDP daemon listening on 127.0.0.1:9443");
+    let listener = TcpListener::bind(args.bind).await?;
+    println!("PDP daemon listening on {}", args.bind);
 
     // Start server
-    serve(listener, app).await.unwrap();
+    serve(listener, app).await?;
+
+    Ok(())
 }
