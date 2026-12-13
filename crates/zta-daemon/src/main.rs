@@ -2,6 +2,7 @@
 mod config;
 mod identity;
 mod api;
+mod session;
 use axum::serve;
 use clap::Parser;
 use tokio::net::TcpListener;
