@@ -7,7 +7,7 @@ use axum::serve;
 use clap::Parser;
 use tokio::net::TcpListener;
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
-use crate::{api::AppState, config::load_policy, identity::CrlSet};
+use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PDP daemon")]
@@ -46,13 +46,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let crl = match CrlSet::load(&args.crl) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("crl upload error: {e}");
+            eprintln!("crl load error: {e}");
             std::process::exit(1);
         }
     };
     
     // --- Assembling AppState ---
-    let appstate = AppState { policy: Arc::new(policy), crl: Arc::new(crl) };
+    let appstate = AppState {
+        policy: Arc::new(policy),
+        crl: Arc::new(crl),
+        sessions: Arc::new(SessionStore::new()),
+    };
 
     // Assembling Router
     let app = api::router(appstate);
