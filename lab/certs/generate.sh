@@ -49,3 +49,19 @@ FPR=$(openssl x509 -in dan-revoked.pem -fingerprint -sha256 -noout | cut -d= -f2
 } > crl.txt
 echo "CRL written to crl.txt:"
 cat crl.txt
+
+# --- Issuer server (daemon) ---
+# "chmod 600i" for all files at once & generate private key ed25519
+umask 077
+openssl genpkey -algorithm ED25519 -out daemon.key
+
+# CSR request with SAN
+openssl req -new -key daemon.key -out daemon.csr -subj "/CN=localhost" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,URI:spiffe://zta.demo/daemon/pdp"
+
+# sh based method, CA signature
+printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1,URI:spiffe://zta.demo/daemon/pdp\n" \
+  | openssl x509 -req -in daemon.csr -CA ca-cert.pem -CAkey ca.key -CAcreateserial \
+      -out daemon.pem -days 365 -sha256 -extfile -
+
+openssl verify -CAfile ca-cert.pem daemon.pem    # fail-fast test !OK = stop
