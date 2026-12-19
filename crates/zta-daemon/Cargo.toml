@@ -12,6 +12,11 @@ clap = { version = "4.6.7", features = ["derive"] }
 x509-parser = "0.18.1"
 sha2 = "0.11.2"
 data-encoding = "2.11.1"
-axum = "0.8.9"
+axum = {version = "0.8.9", features = ["macros"] }
 tokio = { version = "1.54.1", features = ["full"] }
 rand = "0.10.5"
+rustls = "0.23.49"
+tokio-rustls = "0.26.6"
+hyper = "1.13.1"
+hyper-util = "0.1.22"
+tower-service = "0.3.3"

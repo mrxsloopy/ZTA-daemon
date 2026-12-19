@@ -51,7 +51,7 @@ echo "CRL written to crl.txt:"
 cat crl.txt
 
 # --- Issuer server (daemon) ---
-# "chmod 600i" for all files at once & generate private key ed25519
+# "chmod 600" for all files at once & generate private key ed25519
 umask 077
 openssl genpkey -algorithm ED25519 -out daemon.key
 
