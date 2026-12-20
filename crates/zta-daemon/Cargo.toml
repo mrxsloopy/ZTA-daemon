@@ -6,18 +6,18 @@ edition = "2024"
 [dependencies]
 zta-policy = { path = "../zta-policy" }
 zta-common = { path = "../zta-common" }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-toml = "1.2.1"
-clap = { version = "4.6.7", features = ["derive"] }
-x509-parser = "0.18.1"
-sha2 = "0.11.2"
-data-encoding = "2.11.1"
-axum = {version = "0.8.9", features = ["macros"] }
-tokio = { version = "1.54.1", features = ["full"] }
-rand = "0.10.5"
-rustls = "0.23.49"
-tokio-rustls = "0.26.6"
-hyper = "1.13.1"
-hyper-util = "0.1.22"
-tower-service = "0.3.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+clap = { workspace = true }
+x509-parser = { workspace = true }
+sha2 = { workspace = true }
+data-encoding = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+rand = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tower-service = { workspace = true }

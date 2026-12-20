@@ -1,0 +1,15 @@
+[package]
+name = "zta-pep"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+zta-common = { path = "../zta-common" }
+axum = { workspace = true }
+tokio = { workspace = true }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+clap = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+tower-service = { workspace = true }

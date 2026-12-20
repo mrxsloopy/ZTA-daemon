@@ -1413,6 +1413,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "zta-pep"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "hyper",
+ "hyper-util",
+ "rustls",
+ "tokio",
+ "tower-service",
+ "zta-common",
+]
+
+[[package]]
 name = "zta-policy"
 version = "0.1.0"
 dependencies = [
