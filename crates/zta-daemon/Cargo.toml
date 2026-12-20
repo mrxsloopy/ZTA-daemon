@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 zta-policy = { path = "../zta-policy" }
+zta-common = { path = "../zta-common" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 toml = "1.2.1"

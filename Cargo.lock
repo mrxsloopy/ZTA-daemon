@@ -1381,6 +1381,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zta-common"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "zta-policy",
+]
+
+[[package]]
 name = "zta-daemon"
 version = "0.1.0"
 dependencies = [
@@ -1399,6 +1407,7 @@ dependencies = [
  "toml",
  "tower-service",
  "x509-parser",
+ "zta-common",
  "zta-policy",
 ]
 

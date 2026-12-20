@@ -5,37 +5,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use zta_policy::{AccessRequest, ActionKind, AuthLevel, Decision, DenyReason, Honeypot, Policy, RequestContext, Resource, RiskSignal, evaluate};
+use zta_policy::{AccessRequest, Decision, Policy, RequestContext, evaluate};
 use std::sync::Arc;
 use crate::identity::{CrlSet, IdentityError, parse_identity};
 use crate::session::SessionStore;
 use crate::tls::PeerCerts;
-
-// --- DTO ---
-#[derive(Debug, Deserialize)]
-pub struct VerifyRequest {
-    pub cert_pem: String,
-    pub resource: Resource,
-    pub action: ActionKind,
-    pub risk_signal: RiskSignal,
-    pub request_id: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "decision", rename_all = "snake_case")]
-pub enum VerifyResponse {
-    Allow { ttl_secs: u64, auth_level: AuthLevel, session_id: String },
-    Deny { reason: DenyReason },
-    Redirect { honeypot: Honeypot, reason: DenyReason },
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SessionCheckRequest { pub session_id: String }
-
-#[derive(Debug, Serialize)]
-pub struct SessionCheckResponse { pub subject_id: String, pub ttl_remaining_secs: u64 }
+use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest, SessionCheckResponse};
 
 #[derive(Debug)]
 pub enum ApiError {
