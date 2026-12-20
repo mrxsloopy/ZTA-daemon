@@ -3,7 +3,7 @@ mod config;
 mod identity;
 mod api;
 mod session;
-mod tls;
+use zta_common::tls::{PeerCerts, server_config};
 use axum::extract::Request;
 use clap::Parser;
 use hyper::body::Incoming;
@@ -15,8 +15,7 @@ use tower_service::Service;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use crate::tls::PeerCerts;
-use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore, tls::server_config};
+use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PDP daemon")]

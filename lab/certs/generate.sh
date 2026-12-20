@@ -65,3 +65,18 @@ printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedK
       -out daemon.pem -days 365 -sha256 -extfile -
 
 openssl verify -CAfile ca-cert.pem daemon.pem    # fail-fast test !OK = stop
+
+# --- Issue PEP certificate (gateway identity) ---
+umask 077
+openssl genpkey -algorithm ED25519 -out pep.key
+
+# OU=serviceaccount — role PEP
+openssl req -new -key pep.key -out pep.csr -subj "/CN=pep/OU=serviceaccount" \
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,URI:spiffe://zta.demo/pep"
+
+# Dual EKU: serverAuth (clients connect to the PEP) + clientAuth (the PEP connects to the PDP)
+printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth,clientAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1,URI:spiffe://zta.demo/pep\n" \
+  | openssl x509 -req -in pep.csr -CA ca-cert.pem -CAkey ca.key -CAcreateserial \
+      -out pep.pem -days 365 -sha256 -extfile -
+
+chmod 644 pep.pem

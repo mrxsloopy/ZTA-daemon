@@ -10,7 +10,7 @@ use zta_policy::{AccessRequest, Decision, Policy, RequestContext, evaluate};
 use std::sync::Arc;
 use crate::identity::{CrlSet, IdentityError, parse_identity};
 use crate::session::SessionStore;
-use crate::tls::PeerCerts;
+use zta_common::tls::PeerCerts;
 use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest, SessionCheckResponse};
 
 #[derive(Debug)]

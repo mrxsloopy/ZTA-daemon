@@ -2,6 +2,7 @@
 //! Wire types: message formats exchanged between PEP and PDP (JSON data)
 use serde::{Deserialize, Serialize};
 pub use zta_policy::{ActionKind, AuthLevel, DenyReason, Honeypot, Resource, RiskSignal, Sensitivity};
+pub mod tls;
 
 // --- Verify: PEP -> PDP ---
 #[derive(Debug, Deserialize)]

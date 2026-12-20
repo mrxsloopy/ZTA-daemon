@@ -50,6 +50,15 @@ impl From<rustls::client::VerifierBuilderError> for TlsConfigError {
 }
 
 // --- Server config ---
+/// Builds an mTLS `ServerConfig`: server identity + mandatory client certificate.
+///
+/// # Errors
+///
+/// `TlsConfigError` return this error's:
+/// - a file cannot be read (`Io`),
+/// - PEM data is malformed (`Pem`),
+/// - key/certificate pair is rejected (`Rustls`),
+/// - the client verifier cannot be built, e.g. empty trust store (`Build`).
 pub fn server_config(
     cert_path: impl AsRef<Path>,
     key_path: impl AsRef<Path>,
