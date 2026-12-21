@@ -43,6 +43,10 @@ struct Args {
     /// Trust Anchor (CA)
     #[arg(long, value_name = "ca-cert.pem", default_value = "lab/certs/ca-cert.pem")]
     ca: PathBuf,
+
+    /// SHA256 fingerprint from a trusted PEP
+    #[arg(long, value_name = "sha256 fingerprint")]
+    trusted_pep: Option<String>,
     
 }
 #[tokio::main]
@@ -75,6 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         policy: Arc::new(policy),
         crl: Arc::new(crl),
         sessions: Arc::new(SessionStore::new()),
+        trusted_pep: args.trusted_pep.map(|s| s.replace(':', "").to_lowercase()),
     };
 
     // Assembling Router

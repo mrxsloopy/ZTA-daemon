@@ -8,6 +8,7 @@ use rustls::pki_types::pem::PemObject;
 use sha2::{Digest, Sha256};
 use zta_policy::{AccessRequest, Decision, Policy, RequestContext, evaluate};
 use std::sync::Arc;
+use data_encoding::HEXLOWER;
 use crate::identity::{CrlSet, IdentityError, parse_identity};
 use crate::session::SessionStore;
 use zta_common::tls::PeerCerts;
@@ -37,7 +38,12 @@ impl IntoResponse for ApiError {
 }
 
 // --- Build domain request: bind body evidence to the TLS channel ---
-pub fn build_request(dto: VerifyRequest, crl: &CrlSet, peer: &PeerCerts) -> Result<AccessRequest, ApiError> {
+pub fn build_request(
+    dto: VerifyRequest,
+    crl: &CrlSet,
+    peer: &PeerCerts,
+    trusted_pep: Option<&str>,
+) -> Result<AccessRequest, ApiError> {
     // Leaf cert from the TLS handshake, no chain -> fail closed.
     let peer_cert = peer.0.as_deref().ok_or(ApiError::CertMismatch)?
         .first().ok_or(ApiError::CertMismatch)?;
@@ -46,10 +52,15 @@ pub fn build_request(dto: VerifyRequest, crl: &CrlSet, peer: &PeerCerts) -> Resu
     let body_cert = CertificateDer::from_pem_slice(dto.cert_pem.as_bytes())
         .map_err(|_| ApiError::BadPem)?;
 
-    // Calculate SHA-256 (DER) and that fingerprints must match.
+    // --- Bind claims to channel ---
     let peer_hash = Sha256::digest(peer_cert);
     let dto_hash = Sha256::digest(body_cert);
-    if peer_hash != dto_hash {
+    let peer_fp = HEXLOWER.encode(&peer_hash);
+
+    let direct = peer_hash == dto_hash;  // subject
+    let attested = trusted_pep == Some(peer_fp.as_str());  // PEP provided a guarantee
+
+    if !direct && !attested {
         return Err(ApiError::CertMismatch);
     }
 
@@ -66,9 +77,10 @@ pub fn build_request(dto: VerifyRequest, crl: &CrlSet, peer: &PeerCerts) -> Resu
 // --- Server status ---
 #[derive(Clone)]
 pub struct AppState {
-    pub policy: Arc<Policy>,  // one resource, many readers
-    pub crl: Arc<CrlSet>,
-    pub sessions: Arc<SessionStore>,
+    pub(crate) policy: Arc<Policy>,  // one resource, many readers
+    pub(crate) crl: Arc<CrlSet>,
+    pub(crate) sessions: Arc<SessionStore>,
+    pub(crate) trusted_pep: Option<String>,
 }
 
 // --- Handler: verify ---
@@ -78,7 +90,7 @@ async fn verify(
     Extension(peer): Extension<PeerCerts>,  // extensions first! (FromRequestParts)
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
-    let request = build_request(dto, &state.crl, &peer)?;
+    let request = build_request(dto, &state.crl, &peer, state.trusted_pep.as_deref())?;
     let decision = evaluate(&request, &state.policy);    // PE issued a decision
 
     let response = match decision {
