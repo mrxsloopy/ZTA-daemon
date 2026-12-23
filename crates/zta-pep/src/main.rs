@@ -1,8 +1,8 @@
 #![warn(clippy::pedantic)]
 mod pdp;
-use axum::response::IntoResponse;
+use axum::response::{IntoResponse, Response};
 use pdp::PdpClient;
-use axum::{Extension, Json, Router};
+use axum::{Extension, Router};
 use axum::routing::{any, get};
 use hyper::{Method, StatusCode, Uri};
 use zta_common::RiskSignal::Normal;
@@ -20,7 +20,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use data_encoding::{BASE64, HEXLOWER};
 use rand::Rng;
-
 use crate::pdp::PdpError;
 
 #[derive(Parser, Debug)]
@@ -45,11 +44,19 @@ struct Args {
     /// Base URL
     #[arg(long, value_name = "ADDR:PORT", default_value = "https://localhost:9443")]
     pdp: String,
+
+    /// Address of the protected resource
+    #[arg(long, value_name = "localhost:8080", default_value = "http://localhost:8080")]
+    portal: String,
 }
 
 // --- Appstate-like ---
 #[derive(Clone)]
-pub struct PepState { pub(crate) pdp: PdpClient }
+pub struct PepState {
+    pub(crate) pdp: PdpClient,
+    pub(crate) forward: reqwest::Client,
+    pub(crate) portal: String,
+}
 
 // --- Error Handling ---
 #[derive(Debug)]
@@ -57,12 +64,17 @@ pub enum PepError {
     MethodNotAllowed,
     NotFound,
     NoClientCert,
+    Upstream(reqwest::Error),
     //Forbidden, in future?
     Pdp(PdpError),
 }
 
 impl From<PdpError> for PepError {
     fn from(err: PdpError) -> Self { PepError::Pdp(err) }
+}
+
+impl From<reqwest::Error> for PepError {
+    fn from(err: reqwest::Error) -> Self { PepError::Upstream(err) }
 }
 
 impl IntoResponse for PepError {
@@ -72,6 +84,10 @@ impl IntoResponse for PepError {
             PepError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()).into_response(),
             PepError::NoClientCert => (StatusCode::UNAUTHORIZED, "unauthorized connection".to_string()).into_response(),
             //PepError::Forbidden => (StatusCode::FORBIDDEN, "access denied".to_string()).into_response(),
+            PepError::Upstream(err) => {
+                eprintln!("upstream error: {err}");
+                (StatusCode::BAD_GATEWAY, "bad gateway").into_response()
+            },
             PepError::Pdp(err) => {
                 eprintln!("pdp verification error: {err}");
                 (StatusCode::BAD_GATEWAY, "authorization service error").into_response()
@@ -108,7 +124,7 @@ async fn protect(
     method: Method,
     uri: Uri,
     Extension(peer): Extension<PeerCerts>,
-) -> Result<Json<VerifyResponse>, PepError> {
+) -> Result<Response, PepError> {
     // Map HTTP method and path to PDP action and resource
     let action = map_action(&method).ok_or(PepError::MethodNotAllowed)?;
     let resource = map_resource(uri.path()).ok_or(PepError::NotFound)?;
@@ -128,8 +144,58 @@ async fn protect(
     };
 
     // Delegate authorization decision to PDP
-    let response = state.pdp.verify(&dto).await?;
-    Ok(Json(response))
+    let decision = state.pdp.verify(&dto).await?;
+
+    // Preserve query string (e.g., `?page=2`) for upstream forwarding, falling back to path only
+    let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or(uri.path());
+
+    match decision {
+        VerifyResponse::Allow { session_id, .. } => forward(&state, &method, pq, session_id).await,
+        VerifyResponse::Deny { reason } => Ok((StatusCode::FORBIDDEN, reason.message()).into_response()),
+        VerifyResponse::Redirect { honeypot, .. } => Ok((StatusCode::FOUND,
+            [(axum::http::header::LOCATION, honeypot.fake_address.as_str())]).into_response()),
+    }
+}
+
+async fn forward(
+    state: &PepState,
+    method: &Method,
+    path: &str,
+    session_id: String,
+) -> Result<Response, PepError> {
+    // For MVP proxying only GET requests
+    if *method != Method::GET {
+        return Err(PepError::MethodNotAllowed);
+    }
+
+    // Constructing the URL: `http://localhost:8080 + /portal/wiki?page=2`
+    let target_url = format!("{}{}", state.portal.trim_end_matches('/'), path);
+
+    // Forward request with proxy metadata and PDP-issued session ID
+    let resp = state.forward
+        .request(method.clone(), target_url)
+        .header("X-Forwarded-Proto", "https")
+        .send().await?;
+
+    // Extract status and Content-Type before consuming `resp` with `.bytes().await`
+    let status = resp.status();
+    let ctype = resp.headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+
+    // Buffer upstream response body
+    let body = resp.bytes().await?;
+
+    Ok((
+        status,
+        [
+            ("content-type", ctype.as_str()),
+            ("x-session-id", session_id.as_str()),
+        ],
+        body,
+    ).into_response())
 }
 
 // Liveness probe endpoint (placeholder)
@@ -173,6 +239,7 @@ fn build_router(state: PepState) -> Router {
         .with_state(state)
 }
 
+// --- Main function ---
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
@@ -184,7 +251,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &args.ca)?;
 
     // get state
-    let state = PepState { pdp: pep_client };
+    let state = PepState {
+        pdp: pep_client,
+        forward: reqwest::Client::new(),
+        portal: args.portal.clone(),
+    };
 
     // passing state to the router
     let app = build_router(state);
