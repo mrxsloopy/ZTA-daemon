@@ -1,9 +1,14 @@
 #![warn(clippy::pedantic)]
-use axum::Router;
-use axum::routing::get;
-use hyper::StatusCode;
+mod pdp;
+use axum::response::IntoResponse;
+use pdp::PdpClient;
+use axum::{Extension, Json, Router};
+use axum::routing::{any, get};
+use hyper::{Method, StatusCode, Uri};
+use zta_common::RiskSignal::Normal;
+use zta_common::{ActionKind, Resource, Sensitivity, VerifyRequest, VerifyResponse};
 use zta_common::tls::{PeerCerts, server_config};
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use clap::Parser;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -13,6 +18,10 @@ use tokio_rustls::TlsAcceptor;
 use tower_service::Service;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use data_encoding::{BASE64, HEXLOWER};
+use rand::Rng;
+
+use crate::pdp::PdpError;
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PEP node")]
@@ -32,19 +41,153 @@ struct Args {
     /// Trust Anchor (CA)
     #[arg(long, value_name = "ca-cert.pem", default_value = "lab/certs/ca-cert.pem")]
     ca: PathBuf,
+
+    /// Base URL
+    #[arg(long, value_name = "ADDR:PORT", default_value = "https://localhost:9443")]
+    pdp: String,
 }
 
-// --- Placeholder (handler like) ---
+// --- Appstate-like ---
+#[derive(Clone)]
+pub struct PepState { pub(crate) pdp: PdpClient }
+
+// --- Error Handling ---
+#[derive(Debug)]
+pub enum PepError {
+    MethodNotAllowed,
+    NotFound,
+    NoClientCert,
+    //Forbidden, in future?
+    Pdp(PdpError),
+}
+
+impl From<PdpError> for PepError {
+    fn from(err: PdpError) -> Self { PepError::Pdp(err) }
+}
+
+impl IntoResponse for PepError {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            PepError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "the selected method is not supported".to_string()).into_response(),
+            PepError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()).into_response(),
+            PepError::NoClientCert => (StatusCode::UNAUTHORIZED, "unauthorized connection".to_string()).into_response(),
+            //PepError::Forbidden => (StatusCode::FORBIDDEN, "access denied".to_string()).into_response(),
+            PepError::Pdp(err) => {
+                eprintln!("pdp verification error: {err}");
+                (StatusCode::BAD_GATEWAY, "authorization service error").into_response()
+            }
+        }
+    }
+}
+
+// --- Helpers ---
+/// Encodes a DER-formatted X.509 certificate into RFC 7468 PEM format (64-char base64)
+fn der_to_pem(der: &[u8]) -> String {
+    let b64 = BASE64.encode(der);
+    let body = b64
+        .as_bytes()
+        .chunks(64)
+        .map(|chunk| std::str::from_utf8(chunk).expect("base64 is ASCII"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n")
+}
+
+/// Generates a random 128-bit lowercase hex request ID for correlation and tracing.
+#[must_use]
+pub fn gen_req_id() -> String {
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    HEXLOWER.encode(&bytes)
+}
+
+// --- Handlers ---
+async fn protect(
+    State(state): State<PepState>,
+    method: Method,
+    uri: Uri,
+    Extension(peer): Extension<PeerCerts>,
+) -> Result<Json<VerifyResponse>, PepError> {
+    // Map HTTP method and path to PDP action and resource
+    let action = map_action(&method).ok_or(PepError::MethodNotAllowed)?;
+    let resource = map_resource(uri.path()).ok_or(PepError::NotFound)?;
+
+    // Leaf client cert
+    let leaf_cert = peer.0.as_deref()
+        .and_then(|certs| certs.first()).ok_or(PepError::NoClientCert)?;
+    let cert_pem = der_to_pem(leaf_cert.as_ref());
+
+    // Build PDP verification payload
+    let dto = VerifyRequest {
+        cert_pem,
+        resource,
+        action,
+        risk_signal: Normal,
+        request_id: gen_req_id(),
+    };
+
+    // Delegate authorization decision to PDP
+    let response = state.pdp.verify(&dto).await?;
+    Ok(Json(response))
+}
+
+// Liveness probe endpoint (placeholder)
 async fn healthz() -> StatusCode {
     StatusCode::OK
+}
+
+// --- URL mapping (for MVP, it's here) ---
+/// Maps HTTP methods to PDP action kinds
+fn map_action(method: &Method) -> Option<ActionKind> {
+    match *method {
+        Method::GET => Some(ActionKind::Read),
+        Method::POST => Some(ActionKind::Write),
+        Method::DELETE => Some(ActionKind::Delete),
+        _ => None
+    }
+}
+
+/// Maps request paths to protected resources
+fn map_resource(path: &str) -> Option<Resource> {
+    // Protection against `Path Traversal` and `Path Normalization Mismatch`
+    let segments: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if segments.iter().any(|&s| s.is_empty() || s == "." || s == "..") {
+        return None;
+    }
+    match segments.as_slice() {
+        ["portal", "wiki"] => Some(Resource
+            { name: "portal".to_string(), sensitivity: Sensitivity::Internal }),
+        ["portal", "secrets"] => Some(Resource
+            { name: "portal".to_string(), sensitivity: Sensitivity::Critical }),
+        _ => None
+    }
+}
+
+// --- Router builder ---
+fn build_router(state: PepState) -> Router {
+    Router::new()
+        .route("/healthz", get(healthz))
+        .route("/portal/wiki", any(protect))
+        .route("/portal/secrets", any(protect))
+        .with_state(state)
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    // Assembling Router
-    let app = Router::new().route("/healthz", get(healthz));
+    let pep_client = PdpClient::new(
+        &args.pdp,
+        &args.tls_cert,
+        &args.tls_key,
+        &args.ca)?;
+
+    // get state
+    let state = PepState { pdp: pep_client };
+
+    // passing state to the router
+    let app = build_router(state);
 
     // Bind TCP (default: localhost only, for MVP)
     let listener = TcpListener::bind(args.bind).await?;

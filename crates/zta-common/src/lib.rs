@@ -5,7 +5,7 @@ pub use zta_policy::{ActionKind, AuthLevel, DenyReason, Honeypot, Resource, Risk
 pub mod tls;
 
 // --- Verify: PEP -> PDP ---
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct VerifyRequest {
     pub cert_pem: String,
     pub resource: Resource,
@@ -14,7 +14,7 @@ pub struct VerifyRequest {
     pub request_id: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum VerifyResponse {
     Allow { ttl_secs: u64, auth_level: AuthLevel, session_id: String },
@@ -24,13 +24,13 @@ pub enum VerifyResponse {
 
 
 // --- Session check: PEP -> PDP ---
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct SessionCheckRequest {
     pub session_id: String
     // later: resource & action
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct SessionCheckResponse {
     pub subject_id: String,
     pub ttl_remaining_secs: u64,
