@@ -1,7 +1,7 @@
 #![warn(clippy::pedantic)]
 use std::{path::Path, time::Duration};
 use reqwest::{Certificate, Client};
-use zta_common::{SessionCheckRequest, SessionCheckResponse, VerifyRequest, VerifyResponse};
+use zta_common::{SessionCheckRequest, VerifyRequest, VerifyResponse};
 
 // --- Error handling ---
 #[derive(Debug)]
@@ -78,12 +78,11 @@ impl PdpClient {
     }
 
     // --- Access (session) check request ---
-    #[allow(dead_code)] // temporarily
-    pub async fn check_session(&self, dto: &SessionCheckRequest) -> Result<SessionCheckResponse, PdpError> {
-        let response = self.inner.post(Self::api_url(&self.base, "/v1/session/check/"))
+    pub async fn check_session(&self, dto: &SessionCheckRequest) -> Result<VerifyResponse, PdpError> {
+        let response = self.inner.post(Self::api_url(&self.base, "/v1/session/check"))
             .json(dto).send().await?;//.error_for_status()?;
         if !response.status().is_success() { return Err(PdpError::BadStatus(response.status().as_u16())); }
-        let parsed = response.json::<SessionCheckResponse>().await?;
+        let parsed = response.json::<VerifyResponse>().await?;
         Ok(parsed)
     }
 }

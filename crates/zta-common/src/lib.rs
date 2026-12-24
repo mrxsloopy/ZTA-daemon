@@ -26,12 +26,8 @@ pub enum VerifyResponse {
 // --- Session check: PEP -> PDP ---
 #[derive(Debug, Deserialize, Serialize)]
 pub struct SessionCheckRequest {
-    pub session_id: String
-    // later: resource & action
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-pub struct SessionCheckResponse {
-    pub subject_id: String,
-    pub ttl_remaining_secs: u64,
+    pub session_id: String,
+    pub resource: Resource,
+    pub action: ActionKind,
+    pub request_id: String,
 }

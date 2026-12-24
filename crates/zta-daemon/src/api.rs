@@ -6,13 +6,13 @@ use axum::response::{IntoResponse, Response};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use sha2::{Digest, Sha256};
-use zta_policy::{AccessRequest, Decision, Policy, RequestContext, evaluate};
+use zta_policy::{AccessRequest, Decision, Policy, RequestContext, Subject, RiskSignal, evaluate};
 use std::sync::Arc;
 use data_encoding::HEXLOWER;
 use crate::identity::{CrlSet, IdentityError, parse_identity};
-use crate::session::SessionStore;
+use crate::session::{Session, SessionStore};
 use zta_common::tls::PeerCerts;
-use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest, SessionCheckResponse};
+use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest};
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -90,9 +90,11 @@ async fn verify(
     Extension(peer): Extension<PeerCerts>,  // extensions first! (FromRequestParts)
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
+    // Parse and validate client cert, check CRL / trusted PEP, and build the AccessRequest
     let request = build_request(dto, &state.crl, &peer, state.trusted_pep.as_deref())?;
     let decision = evaluate(&request, &state.policy);    // PE issued a decision
 
+    // Run Policy Engine evaluation against the loaded policy
     let response = match decision {
         // repackaged, just like From        
         Decision::Allow { ttl_secs, auth_level } => {
@@ -114,13 +116,35 @@ async fn verify(
 async fn check(
     State(state): State<AppState>,
     Json(dto): Json<SessionCheckRequest>,
-) -> Result<Json<SessionCheckResponse>, ApiError> {
+) -> Result<Json<VerifyResponse>, ApiError> {
+    // Looking for an active session in the store
     let session = state.sessions.get(&dto.session_id).ok_or(ApiError::SessionInvalid)?;
-    let session_check_response = SessionCheckResponse {
-        subject_id: session.subject_id.clone(),
-        ttl_remaining_secs: session.remaining().as_secs(),
+
+    // Reconstruct the Subject from the session snapshot
+    let ttl_remaining = session.remaining().as_secs();
+    // Unboxing (move)
+    let Session { id, subject_id, role, cert, .. } = session;
+    let subject = Subject { id: subject_id, role, cert };
+
+    // Assemble an AccessRequest: identity (from the session) + the request's purpose (from the DTO)
+    let access_req = AccessRequest {
+        resource: dto.resource,
+        subject,
+        context: RequestContext { action: dto.action, request_id: dto.request_id, risk_signal: RiskSignal::Normal }  // For MVP RiskSignal -> Normal
     };
-    Ok(Json(session_check_response))
+
+    // Check via the PE and map the Decision into the VerifyResponse
+    let decision = evaluate(&access_req, &state.policy);
+    let response = match decision {
+        Decision::Allow { auth_level, .. } => VerifyResponse::Allow {
+            ttl_secs: ttl_remaining,
+            auth_level,
+            session_id: id.as_str().to_string()
+        },
+        Decision::Deny { reason } => VerifyResponse::Deny { reason },
+        Decision::Redirect { honeypot, reason } => VerifyResponse::Redirect { honeypot, reason },
+    };
+    Ok(Json(response))
 }
 
 // --- Route table ---

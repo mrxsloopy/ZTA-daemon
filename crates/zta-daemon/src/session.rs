@@ -1,5 +1,6 @@
+#![warn(clippy::pedantic)]
 use std::time::{Duration, Instant};
-use zta_policy::{Role, Subject};
+use zta_policy::{CertStatus, Role, Subject};
 use std::sync::RwLock;
 use std::collections::HashMap;
 use rand::rngs::SysRng;
@@ -16,6 +17,7 @@ pub struct Session {
     pub id: SessionId,
     pub subject_id: String,
     pub role: Role,
+    pub cert: CertStatus,
     pub created_at: Instant,
     pub ttl: Duration,
 }
@@ -91,6 +93,7 @@ impl SessionStore {
             id,
             subject_id: subject.id.clone(),
             role: subject.role.clone(),
+            cert: subject.cert.clone(),
             created_at: Instant::now(),
             ttl: Duration::from_secs(ttl_secs),
         };

@@ -6,7 +6,7 @@ use axum::{Extension, Router};
 use axum::routing::{any, get};
 use hyper::{Method, StatusCode, Uri};
 use zta_common::RiskSignal::Normal;
-use zta_common::{ActionKind, Resource, Sensitivity, VerifyRequest, VerifyResponse};
+use zta_common::{ActionKind, Resource, Sensitivity, VerifyRequest, VerifyResponse, SessionCheckRequest};
 use zta_common::tls::{PeerCerts, server_config};
 use axum::extract::{Request, State};
 use clap::Parser;
@@ -20,6 +20,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use data_encoding::{BASE64, HEXLOWER};
 use rand::Rng;
+use axum::http::HeaderMap;
 use crate::pdp::PdpError;
 
 #[derive(Parser, Debug)]
@@ -119,35 +120,70 @@ pub fn gen_req_id() -> String {
 }
 
 // --- Handlers ---
+/// Full access verification via mTLS certificate using /v1/verify.
+async fn full_verify(
+    state: &PepState,
+    peer: &PeerCerts,
+    resource: Resource,
+    action: ActionKind,
+) -> Result<VerifyResponse, PepError> {
+    // Leaf client cert
+    let leaf_cert = peer.0.as_deref()
+        .and_then(|certs| certs.first()).ok_or(PepError::NoClientCert)?;
+
+    // Build PDP verification payload
+    let dto = VerifyRequest {
+        cert_pem: der_to_pem(leaf_cert.as_ref()),
+        resource,
+        action,
+        risk_signal: Normal,
+        request_id: gen_req_id(),
+    };
+    Ok(state.pdp.verify(&dto).await?)
+}
+
+/// Main PEP handler: maps the request, authorizes via session check or
+/// mTLS cert fallback, and enforces the PDP decision
 async fn protect(
     State(state): State<PepState>,
     method: Method,
     uri: Uri,
+    headers: HeaderMap,
     Extension(peer): Extension<PeerCerts>,
 ) -> Result<Response, PepError> {
     // Map HTTP method and path to PDP action and resource
     let action = map_action(&method).ok_or(PepError::MethodNotAllowed)?;
     let resource = map_resource(uri.path()).ok_or(PepError::NotFound)?;
 
-    // Leaf client cert
-    let leaf_cert = peer.0.as_deref()
-        .and_then(|certs| certs.first()).ok_or(PepError::NoClientCert)?;
-    let cert_pem = der_to_pem(leaf_cert.as_ref());
+    let sid = headers
+        .get("x-session-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
-    // Build PDP verification payload
-    let dto = VerifyRequest {
-        cert_pem,
-        resource,
-        action,
-        risk_signal: Normal,
-        request_id: gen_req_id(),
+    // Delegate authorization decision to PDP (fast path via session, fallback to cert verify)
+    let decision = match sid {
+        // The client sent a non-empty X-Session-Id (fast way)
+        Some(sid) => match state.pdp.check_session(&SessionCheckRequest {
+            session_id: sid.to_string(),
+            resource: resource.clone(),
+            action,
+            request_id: gen_req_id(),
+        }).await {
+            // The session is active, and the PDP has issued a decision.
+            Ok(v) => v,
+            // PDP responded with HTTP 401 (fallback)
+            Err(PdpError::BadStatus(401)) => full_verify(&state, &peer, resource, action).await?,
+            // Any other PDP error
+            Err(e) => return Err(PepError::Pdp(e)),
+        },
+        // The X-Session-Id header was missing
+        // We are proceeding with a full verification of the certificate
+        None => full_verify(&state, &peer, resource, action).await?,
     };
-
-    // Delegate authorization decision to PDP
-    let decision = state.pdp.verify(&dto).await?;
-
+    
     // Preserve query string (e.g., `?page=2`) for upstream forwarding, falling back to path only
-    let pq = uri.path_and_query().map(|p| p.as_str()).unwrap_or(uri.path());
+    let pq = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
 
     match decision {
         VerifyResponse::Allow { session_id, .. } => forward(&state, &method, pq, session_id).await,
