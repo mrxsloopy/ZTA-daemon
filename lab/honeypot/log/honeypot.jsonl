@@ -5,3 +5,9 @@
 {"ip":"127.0.0.1","method":"GET","note":"catch-all","path":"/Cargo.toml","ts":1798371350}
 {"ip":"127.0.0.1","method":"GET","note":"index page","path":"/","ts":1798372368}
 {"ip":"127.0.0.1","method":"GET","note":"canary miss","path":"/files/../../Cargo.toml","ts":1798372666}
+{"ip":"127.0.0.1","method":"POST","note":"creds: u=<script>alert(1)</script>&p=x","path":"/login","ts":1798395844}
+{"ip":"127.0.0.1","method":"GET","note":"index page","path":"/","ts":1798395963}
+{"ip":"127.0.0.1","method":"GET","note":"admin panel","path":"/admin","ts":1798395994}
+{"ip":"127.0.0.1","method":"POST","note":"creds: u=root&p=qwerty","path":"/login","ts":1798396015}
+{"ip":"127.0.0.1","method":"GET","note":"canary download: id_rsa","path":"/files/id_rsa","ts":1798396056}
+{"ip":"127.0.0.1","method":"GET","note":"catch-all","path":"/.env","ts":1798396083}
