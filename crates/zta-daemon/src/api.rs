@@ -5,9 +5,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use zta_policy::{AccessRequest, Decision, Policy, RequestContext, Subject, RiskSignal, evaluate};
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::io::Write;
 use data_encoding::HEXLOWER;
 use crate::identity::{CrlSet, IdentityError, parse_identity};
 use crate::session::{Session, SessionStore};
@@ -34,6 +38,33 @@ impl IntoResponse for ApiError {
             ApiError::CertMismatch => (StatusCode::UNAUTHORIZED, "certificate in body does not match TLS peer".to_string()).into_response(),
             ApiError::BadPem => (StatusCode::BAD_REQUEST, "malformed certificate in body".to_string()).into_response(),
         }
+    }
+}
+
+/// Appends one JSONL audit record for a PDP decision (like `log_event`)
+fn log_event(log: &Path, endpoint: &str, subject: &str, resource: &str, verdict: &str) -> std::io::Result<()> {
+    // Get current time
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    let line = json!({
+        "ts": now,
+        "event": endpoint,
+        "subject": subject,
+        "resource": resource,
+        "verdict": verdict,
+    });
+
+    let mut file = OpenOptions::new().create(true).append(true).open(log)?;
+    writeln!(file, "{line}")
+}
+
+/// Logs an error to stderr only if writing to the JSONL log failed
+fn record_event(state: &AppState, endpoint: &str, subject: &str, resource: &str, verdict: &str) {
+    if let Err(e) = log_event(&state.events, endpoint, subject, resource, verdict) {
+        eprintln!("event log write failed: {e}");
     }
 }
 
@@ -81,6 +112,7 @@ pub struct AppState {
     pub(crate) crl: Arc<CrlSet>,
     pub(crate) sessions: Arc<SessionStore>,
     pub(crate) trusted_pep: Option<String>,
+    pub(crate) events: PathBuf,
 }
 
 // --- Handler: verify ---
@@ -98,6 +130,8 @@ async fn verify(
     let response = match decision {
         // repackaged, just like From        
         Decision::Allow { ttl_secs, auth_level } => {
+            record_event(&state, "verify", &request.subject.id, &request.resource.name, "allow");
+            //let _ = log_event(&state.events, "verify", &request.subject.id, &request.resource.name, "allow");
             let session = state.sessions.create(&request.subject, ttl_secs);
             VerifyResponse::Allow {
                 ttl_secs,
@@ -105,8 +139,13 @@ async fn verify(
                 session_id: session.id.as_str().to_string(),
             }
         }
-        Decision::Deny { reason } => VerifyResponse::Deny { reason },
-        Decision::Redirect { honeypot, reason } => VerifyResponse::Redirect { honeypot, reason },
+        Decision::Deny { reason } => {
+            record_event(&state, "verify", &request.subject.id, &request.resource.name, "deny");
+            VerifyResponse::Deny { reason }
+        },
+        Decision::Redirect { honeypot, reason } => {
+            record_event(&state, "verify", &request.subject.id, &request.resource.name, "redirect");
+            VerifyResponse::Redirect { honeypot, reason }},
     };
 
     Ok(Json(response))

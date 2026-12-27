@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/zta-common", "crates/zta-daemon", "crates/zta-honeypot", "crates/zta-pep", "crates/zta-policy"]
+members = ["crates/zta-common", "crates/zta-daemon", "crates/zta-honeypot", "crates/zta-pep", "crates/zta-policy", "crates/zta-siem"]
 
 [workspace.dependencies]
 axum = {version = "0.8.9", features = ["macros"] }

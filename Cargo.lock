@@ -2207,3 +2207,13 @@ version = "0.1.0"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "zta-siem"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "serde_json",
+ "tokio",
+]

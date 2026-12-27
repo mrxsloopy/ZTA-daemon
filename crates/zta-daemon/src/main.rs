@@ -47,8 +47,12 @@ struct Args {
     /// SHA256 fingerprint from a trusted PEP
     #[arg(long, value_name = "sha256 fingerprint")]
     trusted_pep: Option<String>,
-    
+
+    /// Path to JSONL audit log for SIEM
+    #[arg(long, value_name = "events.jsonl", default_value = "lab/siem/events.jsonl")]
+    events: PathBuf,  
 }
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
@@ -80,6 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         crl: Arc::new(crl),
         sessions: Arc::new(SessionStore::new()),
         trusted_pep: args.trusted_pep.map(|s| s.replace(':', "").to_lowercase()),
+        events: args.events,
     };
 
     // Assembling Router
