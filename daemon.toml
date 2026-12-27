@@ -4,7 +4,7 @@ max_failed_attempts = 3
 
 [honeypot]
 id = "hp-01"
-fake_address = "https://zta.admin-panel"
+fake_address = "http://zta.admin-panel:8444"
 persona = "Admin"
 
 # --- Permissible employee rights ---

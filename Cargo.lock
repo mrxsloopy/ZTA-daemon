@@ -2174,6 +2174,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zta-honeypot"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "zta-pep"
 version = "0.1.0"
 dependencies = [

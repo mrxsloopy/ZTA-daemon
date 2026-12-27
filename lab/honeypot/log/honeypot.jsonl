@@ -1,0 +1,7 @@
+{"ip":"127.0.0.1","method":"GET","note":"index page","path":"/","ts":1798371300}
+{"ip":"127.0.0.1","method":"GET","note":"index page","path":"/","ts":1798371311}
+{"ip":"127.0.0.1","method":"POST","note":"creds: u=admin&p=hunter2","path":"/login","ts":1798371321}
+{"ip":"127.0.0.1","method":"GET","note":"canary download: passwords.txt","path":"/files/passwords.txt","ts":1798371339}
+{"ip":"127.0.0.1","method":"GET","note":"catch-all","path":"/Cargo.toml","ts":1798371350}
+{"ip":"127.0.0.1","method":"GET","note":"index page","path":"/","ts":1798372368}
+{"ip":"127.0.0.1","method":"GET","note":"canary miss","path":"/files/../../Cargo.toml","ts":1798372666}

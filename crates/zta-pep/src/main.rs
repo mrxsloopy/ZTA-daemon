@@ -66,7 +66,6 @@ pub enum PepError {
     NotFound,
     NoClientCert,
     Upstream(reqwest::Error),
-    //Forbidden, in future?
     Pdp(PdpError),
 }
 
@@ -84,7 +83,6 @@ impl IntoResponse for PepError {
             PepError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "the selected method is not supported".to_string()).into_response(),
             PepError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()).into_response(),
             PepError::NoClientCert => (StatusCode::UNAUTHORIZED, "unauthorized connection".to_string()).into_response(),
-            //PepError::Forbidden => (StatusCode::FORBIDDEN, "access denied".to_string()).into_response(),
             PepError::Upstream(err) => {
                 eprintln!("upstream error: {err}");
                 (StatusCode::BAD_GATEWAY, "bad gateway").into_response()
