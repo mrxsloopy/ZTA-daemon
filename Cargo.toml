@@ -2,6 +2,9 @@
 resolver = "2"
 members = ["crates/zta-common", "crates/zta-daemon", "crates/zta-honeypot", "crates/zta-pep", "crates/zta-policy", "crates/zta-siem"]
 
+[workspace.package]
+license = "GPL-3.0-or-later"
+
 [workspace.dependencies]
 axum = {version = "0.8.9", features = ["macros"] }
 tokio = { version = "1.54.1", features = ["full"] }

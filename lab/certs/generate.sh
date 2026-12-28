@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e
+cd "$(dirname "$0")"
 # --- Generate CA's private key and self-signed certificate ---
 openssl req -x509 -newkey rsa:2048 -days 3650 -nodes -keyout ca.key -out ca-cert.pem -subj "/CN=ZTA Demo Root CA"
 
@@ -81,5 +82,14 @@ printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedK
 
 chmod 644 pep.pem
 
-# --- pep.fp ---
+# --- Export PEP fingerprint for daemon's --trusted-pep flag ---
 openssl x509 -in pep.pem -noout -fingerprint -sha256 | sed 's/.*=//' > pep.fp
+
+# --- Self-check: chain must be valid ---
+openssl verify -CAfile ca-cert.pem daemon.pem
+openssl verify -CAfile ca-cert.pem pep.pem
+
+echo "lab ready:"
+echo "  daemon.pem  OK"
+echo "  pep.pem     OK"
+echo "  pep.fp      $(cat pep.fp)"
