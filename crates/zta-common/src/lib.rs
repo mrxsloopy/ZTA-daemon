@@ -14,6 +14,7 @@ pub struct VerifyRequest {
     pub request_id: String,
 }
 
+// --- Verdict: PDP -> PEP (pass, slam the gate, or spring the trap) ---
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "decision", rename_all = "snake_case")]
 pub enum VerifyResponse {

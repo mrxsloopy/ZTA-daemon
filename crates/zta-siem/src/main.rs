@@ -23,12 +23,14 @@ struct Args {
     honeypot_log: PathBuf,
 }
 
+// --- PDP verdicts and honeypot tripwires ---
 #[derive(Clone)]
 struct AppState {
     pdp_log: PathBuf,
     honeypot_log: PathBuf,
 }
 
+// --- Unified view over PDP + honeypot events ---
 struct Row {
     ts: u64,
     source: &'static str,
@@ -41,6 +43,7 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Two different sources -> a single Row model; poor normalization via Value
 async fn read_rows(pdp_log: &Path, honeypot_log: &Path) -> Vec<Row> {
     // Reading two files
     let pdp_raw = tokio::fs::read_to_string(pdp_log).await.unwrap_or_default();

@@ -80,3 +80,6 @@ printf "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedK
       -out pep.pem -days 365 -sha256 -extfile -
 
 chmod 644 pep.pem
+
+# --- pep.fp ---
+openssl x509 -in pep.pem -noout -fingerprint -sha256 | sed 's/.*=//' > pep.fp

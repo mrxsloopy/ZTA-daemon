@@ -36,14 +36,6 @@ impl From<std::io::Error> for IdentityError {
     fn from(err: std::io::Error) -> Self { IdentityError::Io(err) }
 }
 
-/*impl From<X509Error> for IdentityError {
-    fn from(err: X509Error) -> Self { IdentityError::Parse(err) }
-}
-
-impl From<PEMError> for IdentityError {
-    fn from(err: PEMError) -> Self { IdentityError::Pem(err) }
-}*/
-
 impl From<Asn1Err::Err<PEMError>> for IdentityError {
     fn from(err: Asn1Err::Err<PEMError>) -> Self {
         let inner = match err {
@@ -101,6 +93,7 @@ impl CrlSet {
 }
 
 // Main function: cert + CRL → Subject
+/// Pure parsing: PEM bytes + CRL -> Subject. Without I/O
 pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError> {
     // --- Parsing raw bytes (removing the PEM wrapper) & get cert ---
     let (_, pem) = parse_x509_pem(cert_pem)?;
@@ -168,6 +161,7 @@ pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, Identity
 
 #[allow(dead_code)]
 // NOTE: Set up cli 'zta-daemon inspect <cert>' based on 'load_identity', now used it test's
+/// Loads the CRL once at startup; normalizes the fingerprint format (call to `parse_identity`)
 pub fn load_identity(
     cert_path: impl AsRef<Path>,
     crl_path: impl AsRef<Path>,

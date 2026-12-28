@@ -18,6 +18,7 @@ use crate::session::{Session, SessionStore};
 use zta_common::tls::PeerCerts;
 use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest};
 
+/// API boundary errors: malformed envelope -> (400); dead session -> (401); forgery -> (401)
 #[derive(Debug)]
 pub enum ApiError {
     Identity(IdentityError),
@@ -41,7 +42,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Appends one JSONL audit record for a PDP decision (like `log_event`)
+/// Appends one JSONL audit record for a PDP decision (best-effort audit, like `record` in a honeypot)
 fn log_event(log: &Path, endpoint: &str, subject: &str, resource: &str, verdict: &str) -> std::io::Result<()> {
     // Get current time
     let now = std::time::SystemTime::now()
@@ -69,6 +70,7 @@ fn record_event(state: &AppState, endpoint: &str, subject: &str, resource: &str,
 }
 
 // --- Build domain request: bind body evidence to the TLS channel ---
+/// Verifies that claims are bound to the TLS channel (claims bound to channel)
 pub fn build_request(
     dto: VerifyRequest,
     crl: &CrlSet,
@@ -105,7 +107,8 @@ pub fn build_request(
     Ok(AccessRequest { subject, resource: dto.resource, context })
 }
 
-// --- Server status ---
+// --- App state: shared services (policy, CRL, sessions) ---
+/// Shared state injected into every handler (this is how every `AppState` behaves)
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) policy: Arc<Policy>,  // one resource, many readers
@@ -131,7 +134,6 @@ async fn verify(
         // repackaged, just like From        
         Decision::Allow { ttl_secs, auth_level } => {
             record_event(&state, "verify", &request.subject.id, &request.resource.name, "allow");
-            //let _ = log_event(&state.events, "verify", &request.subject.id, &request.resource.name, "allow");
             let session = state.sessions.create(&request.subject, ttl_secs);
             VerifyResponse::Allow {
                 ttl_secs,

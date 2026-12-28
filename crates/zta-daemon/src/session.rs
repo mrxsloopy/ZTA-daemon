@@ -11,7 +11,7 @@ use data_encoding::HEXLOWER;
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionId(String);
 
-// --- Session coonfiguration ---
+// --- Session configuration ---
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: SessionId,
@@ -44,6 +44,7 @@ impl std::fmt::Display for SessionId {
 }
 
 // --- TTL check ---
+/// Remaining TTL, `saturating_sub` does not panic after expiration
 impl Session {
     #[must_use]
     pub fn remaining(&self) -> Duration {
@@ -107,6 +108,7 @@ impl SessionStore {
 
     // --- Returns a copy of the session ---
     #[must_use]
+    /// Only active sessions, expired ones are filtered out (defunct sessions await `cleanup`)
     pub fn get(&self, id: &str) -> Option<Session> {
         let map = self.sessions.read().expect("session store lock poisoned");
         map.get(id).filter(|s| !s.is_expired()).cloned()
@@ -164,7 +166,7 @@ use super::*;
     #[test]
     fn get_returns_none_for_unknown_id() {
         let store = store();
-        assert!(store.get("ivalid-id").is_none());
+        assert!(store.get("invalid-id").is_none());
     }
 
     #[test]

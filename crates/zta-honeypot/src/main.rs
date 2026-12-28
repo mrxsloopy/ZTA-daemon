@@ -24,6 +24,7 @@ struct Args {
     log: PathBuf,
 }
 
+// --- Stage props for the decoy ---
 #[derive(Clone)]
 struct AppState {
     bait_dir: PathBuf,

@@ -1,4 +1,1 @@
-{"event":"verify","resource":"portal","subject":"alice","ts":1798395199,"verdict":"allow"}
-{"event":"verify","resource":"portal","subject":"alice","ts":1798395630,"verdict":"allow"}
-{"event":"verify","resource":"portal","subject":"admin","ts":1798395809,"verdict":"allow"}
-{"event":"verify","resource":"portal","subject":"dan","ts":1798395963,"verdict":"redirect"}
+{"event":"verify","resource":"portal","subject":"alice","ts":1798461854,"verdict":"allow"}

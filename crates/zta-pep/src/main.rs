@@ -51,7 +51,7 @@ struct Args {
     portal: String,
 }
 
-// --- Appstate-like ---
+// --- Hotline to the PDP and upstream tunnel to the portal ---
 #[derive(Clone)]
 pub struct PepState {
     pub(crate) pdp: PdpClient,

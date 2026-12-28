@@ -143,7 +143,7 @@ pub struct Policy {
     max_failed_attempts: u32,
 }
 
-// hardcoded policy for tests, move to .toml in future
+// Demo policy for unit tests (the main policy in daemon.toml)
 impl Policy {
     #[must_use]
     pub fn new(
@@ -167,7 +167,8 @@ impl Policy {
     }
 }
 
-// Main function
+// --- Main function ---
+/// Three levels with early exit: certificate -> risk -> allowlist (kernel PE)
 #[must_use]
 pub fn evaluate(request: &AccessRequest, policy: &Policy) -> Decision {
     // --- Check Certificate ---

@@ -7,7 +7,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::pki_types::pem::PemObject;
 use rustls::server::{ServerConfig, WebPkiClientVerifier};
 
-// --- Error handling ---
+// --- mTLS door: errors ---
 #[derive(Debug)]
 pub enum TlsConfigError {
     Io(std::io::Error),
@@ -16,7 +16,8 @@ pub enum TlsConfigError {
     Build(rustls::client::VerifierBuilderError),
 }
 
-/// Certificates presented by the client during the TLS handshake
+// --- Evidence from the TLS channel ---
+/// Client certificates from a TLS handshake are evidence of a channel, not a statement
 #[derive(Debug, Clone)]
 pub struct PeerCerts(pub Option<Vec<CertificateDer<'static>>>);
 

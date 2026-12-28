@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         },
     };
-    println!("policy loaded: {policy:?}");
+    //println!("policy loaded: {policy:?}");
 
     // --- Load CRL ---
     let crl = match CrlSet::load(&args.crl) {
@@ -78,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     
-    // --- Assembling AppState ---
+    // --- Assemble shared state & router ---
     let appstate = AppState {
         policy: Arc::new(policy),
         crl: Arc::new(crl),
@@ -86,8 +86,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         trusted_pep: args.trusted_pep.map(|s| s.replace(':', "").to_lowercase()),
         events: args.events,
     };
-
-    // Assembling Router
     let app = api::router(appstate);
 
     // Bind TCP (default: localhost only, for MVP)
