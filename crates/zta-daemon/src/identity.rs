@@ -70,6 +70,12 @@ fn parse_role(ou: &str) -> Result<Role, IdentityError> {
 pub struct CrlSet(HashSet<String>);  // basic encapsulation 'newtype' pattern
 
 impl CrlSet {
+    /// Empty set for tests / "no revocations" runs
+    #[must_use]
+    pub fn empty() -> Self {
+        Self(HashSet::new())
+    }
+
     // --- Load CRL & extract revoked fingerprint
     // NOTE: For MVP we use .txt CRL file, not X.509
     pub fn load(path: impl AsRef<Path>) -> Result<Self, IdentityError> {

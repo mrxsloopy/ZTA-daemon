@@ -36,6 +36,6 @@ tmux send-keys -t zta:siem \
 
 tmux new-window -t zta -n portal
 tmux send-keys -t zta:portal \
-  "python3 -m http.server 8080 --directory lab 2>&1 | tee logs/portal.log" Enter
+  "python3 -m http.server 8080 --bind 127.0.0.1 --directory lab/www 2>&1 | tee logs/portal.log" Enter
 
 echo "ZTA stand is up. Attach: tmux attach -t zta | SIEM: http://127.0.0.1:8081"

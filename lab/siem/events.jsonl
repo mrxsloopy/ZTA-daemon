@@ -1,1 +1,3 @@
-{"event":"verify","resource":"portal","subject":"alice","ts":1798461854,"verdict":"allow"}
+{"event":"verify","resource":"portal","subject":"alice","ts":1798545278,"verdict":"allow"}
+{"event":"verify","resource":"portal","subject":"admin","ts":1798545288,"verdict":"allow"}
+{"event":"verify","resource":"portal","subject":"alice","ts":1798545653,"verdict":"deny"}

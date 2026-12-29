@@ -195,3 +195,56 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/session/check", post(check))
         .with_state(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use zta_policy::{ActionKind, Resource, Sensitivity};
+
+use super::*;
+    // Helpers
+    fn certs_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lab/certs")
+    }
+
+    fn read_lab_pem(name: &str) -> String {
+        let path = certs_dir().join(name);
+        fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
+    }
+
+    fn as_foreign_block(pem: &str) -> String {
+        pem.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN ZTA-NOTE-----")
+            .replace("-----END CERTIFICATE-----", "-----END ZTA-NOTE-----")
+    }
+    
+    fn der_of_cert(pem: &str) -> CertificateDer<'static> {
+        CertificateDer::from_pem_slice(pem.as_bytes()).expect("failed to get DER from cert")
+    }
+
+    #[test]
+    fn identity_comes_only_from_bound_cert() {
+        // Get 2 blocks (.pem)
+        let combined_pem = format!("{}\n{}", as_foreign_block(&read_lab_pem("admin.pem")),
+            read_lab_pem("alice.pem"));
+        let peer_certs = PeerCerts(Some(vec![der_of_cert(&read_lab_pem("alice.pem"))]));
+
+        let crl = CrlSet::empty();
+        let dto = VerifyRequest {
+            cert_pem: combined_pem,
+            resource: Resource {
+                name: "smth".to_string(),
+                sensitivity: Sensitivity::Internal,
+            },
+            action: ActionKind::Read,
+            risk_signal: RiskSignal::Normal,
+            request_id: "req-test".into(),
+        };
+
+        match build_request(dto, &crl, &peer_certs, None) {
+            Ok(req) => {
+                assert_eq!(req.subject.id, "alice");
+            }
+            Err(_) => {/*fail-closed*/}
+        }
+    }
+}
