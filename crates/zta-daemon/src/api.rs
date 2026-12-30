@@ -1,22 +1,20 @@
 #![warn(clippy::pedantic)]
+use crate::identity::{CrlSet, IdentityError, parse_identity, pem_to_single_der};
+use crate::session::{Session, SessionStore};
 use axum::Extension;
-use axum::{routing::post, Json, Router, extract::State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject;
+use axum::{Json, Router, extract::State, routing::post};
+use data_encoding::HEXLOWER;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use zta_policy::{AccessRequest, Decision, Policy, RequestContext, Subject, RiskSignal, evaluate};
 use std::fs::OpenOptions;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::io::Write;
-use data_encoding::HEXLOWER;
-use crate::identity::{CrlSet, IdentityError, parse_identity};
-use crate::session::{Session, SessionStore};
 use zta_common::tls::PeerCerts;
-use zta_common::{VerifyRequest, VerifyResponse, SessionCheckRequest};
+use zta_common::{SessionCheckRequest, VerifyRequest, VerifyResponse};
+use zta_policy::{AccessRequest, Decision, Policy, RequestContext, RiskSignal, Subject, evaluate};
 
 /// API boundary errors: malformed envelope -> (400); dead session -> (401); forgery -> (401)
 #[derive(Debug)]
@@ -43,7 +41,13 @@ impl IntoResponse for ApiError {
 }
 
 /// Appends one JSONL audit record for a PDP decision (best-effort audit, like `record` in a honeypot)
-fn log_event(log: &Path, endpoint: &str, subject: &str, resource: &str, verdict: &str) -> std::io::Result<()> {
+fn log_event(
+    log: &Path,
+    endpoint: &str,
+    subject: &str,
+    resource: &str,
+    verdict: &str,
+) -> std::io::Result<()> {
     // Get current time
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -82,23 +86,22 @@ pub fn build_request(
         .first().ok_or(ApiError::CertMismatch)?;
 
     // Cert from the body (client claims). Malformed PEM = bad envelope, not a forgery.
-    let body_cert = CertificateDer::from_pem_slice(dto.cert_pem.as_bytes())
-        .map_err(|_| ApiError::BadPem)?;
+    let body_der = single_block_der(&dto.cert_pem)?;
 
     // --- Bind claims to channel ---
     let peer_hash = Sha256::digest(peer_cert);
-    let dto_hash = Sha256::digest(body_cert);
+    let dto_hash = Sha256::digest(&body_der);
     let peer_fp = HEXLOWER.encode(&peer_hash);
 
-    let direct = peer_hash == dto_hash;  // subject
-    let attested = trusted_pep == Some(peer_fp.as_str());  // PEP provided a guarantee
+    let direct = peer_hash == dto_hash; // subject
+    let attested = trusted_pep == Some(peer_fp.as_str()); // PEP provided a guarantee
 
     if !direct && !attested {
         return Err(ApiError::CertMismatch);
     }
 
     // Channel is bound, assemble the domain request as before
-    let subject = parse_identity(dto.cert_pem.as_bytes(), crl)?;
+    let subject = parse_identity(&body_der, crl)?;
     let context = RequestContext {
         action: dto.action,
         request_id: dto.request_id,
@@ -107,11 +110,16 @@ pub fn build_request(
     Ok(AccessRequest { subject, resource: dto.resource, context })
 }
 
+/// Adapter: collapses all envelope errors into `BadPem`, leaks no parser internals to the client
+fn single_block_der(pem: &str) -> Result<Vec<u8>, ApiError> {
+    pem_to_single_der(pem.as_bytes()).map_err(|_| ApiError::BadPem)
+}
+
 // --- App state: shared services (policy, CRL, sessions) ---
 /// Shared state injected into every handler (this is how every `AppState` behaves)
 #[derive(Clone)]
 pub struct AppState {
-    pub(crate) policy: Arc<Policy>,  // one resource, many readers
+    pub(crate) policy: Arc<Policy>, // one resource, many readers
     pub(crate) crl: Arc<CrlSet>,
     pub(crate) sessions: Arc<SessionStore>,
     pub(crate) trusted_pep: Option<String>,
@@ -122,16 +130,16 @@ pub struct AppState {
 #[axum::debug_handler]
 async fn verify(
     State(state): State<AppState>,
-    Extension(peer): Extension<PeerCerts>,  // extensions first! (FromRequestParts)
+    Extension(peer): Extension<PeerCerts>, // extensions first! (FromRequestParts)
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
     // Parse and validate client cert, check CRL / trusted PEP, and build the AccessRequest
     let request = build_request(dto, &state.crl, &peer, state.trusted_pep.as_deref())?;
-    let decision = evaluate(&request, &state.policy);    // PE issued a decision
+    let decision = evaluate(&request, &state.policy); // PE issued a decision
 
     // Run Policy Engine evaluation against the loaded policy
     let response = match decision {
-        // repackaged, just like From        
+        // repackaged, just like From
         Decision::Allow { ttl_secs, auth_level } => {
             record_event(&state, "verify", &request.subject.id, &request.resource.name, "allow");
             let session = state.sessions.create(&request.subject, ttl_secs);
@@ -144,10 +152,11 @@ async fn verify(
         Decision::Deny { reason } => {
             record_event(&state, "verify", &request.subject.id, &request.resource.name, "deny");
             VerifyResponse::Deny { reason }
-        },
+        }
         Decision::Redirect { honeypot, reason } => {
             record_event(&state, "verify", &request.subject.id, &request.resource.name, "redirect");
-            VerifyResponse::Redirect { honeypot, reason }},
+            VerifyResponse::Redirect { honeypot, reason }
+        }
     };
 
     Ok(Json(response))
@@ -171,7 +180,11 @@ async fn check(
     let access_req = AccessRequest {
         resource: dto.resource,
         subject,
-        context: RequestContext { action: dto.action, request_id: dto.request_id, risk_signal: RiskSignal::Normal }  // For MVP RiskSignal -> Normal
+        context: RequestContext {
+            action: dto.action,
+            request_id: dto.request_id,
+            risk_signal: RiskSignal::Normal,
+        }, // For MVP RiskSignal -> Normal
     };
 
     // Check via the PE and map the Decision into the VerifyResponse
@@ -180,7 +193,7 @@ async fn check(
         Decision::Allow { auth_level, .. } => VerifyResponse::Allow {
             ttl_secs: ttl_remaining,
             auth_level,
-            session_id: id.as_str().to_string()
+            session_id: id.as_str().to_string(),
         },
         Decision::Deny { reason } => VerifyResponse::Deny { reason },
         Decision::Redirect { honeypot, reason } => VerifyResponse::Redirect { honeypot, reason },
@@ -198,10 +211,10 @@ pub fn router(state: AppState) -> Router {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
     use std::fs;
     use zta_policy::{ActionKind, Resource, Sensitivity};
-
-use super::*;
     // Helpers
     fn certs_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lab/certs")
@@ -209,14 +222,15 @@ use super::*;
 
     fn read_lab_pem(name: &str) -> String {
         let path = certs_dir().join(name);
-        fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
+        fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()))
     }
 
     fn as_foreign_block(pem: &str) -> String {
         pem.replace("-----BEGIN CERTIFICATE-----", "-----BEGIN ZTA-NOTE-----")
             .replace("-----END CERTIFICATE-----", "-----END ZTA-NOTE-----")
     }
-    
+
     fn der_of_cert(pem: &str) -> CertificateDer<'static> {
         CertificateDer::from_pem_slice(pem.as_bytes()).expect("failed to get DER from cert")
     }
@@ -224,8 +238,11 @@ use super::*;
     #[test]
     fn identity_comes_only_from_bound_cert() {
         // Get 2 blocks (.pem)
-        let combined_pem = format!("{}\n{}", as_foreign_block(&read_lab_pem("admin.pem")),
-            read_lab_pem("alice.pem"));
+        let combined_pem = format!(
+            "{}\n{}",
+            as_foreign_block(&read_lab_pem("admin.pem")),
+            read_lab_pem("alice.pem")
+        );
         let peer_certs = PeerCerts(Some(vec![der_of_cert(&read_lab_pem("alice.pem"))]));
 
         let crl = CrlSet::empty();
@@ -244,7 +261,31 @@ use super::*;
             Ok(req) => {
                 assert_eq!(req.subject.id, "alice");
             }
-            Err(_) => {/*fail-closed*/}
+            Err(_) => { /*fail-closed*/ }
         }
+    }
+
+    #[test]
+    fn single_block_alice_binds_ok() {
+        let alice_pem = read_lab_pem("alice.pem");
+
+        let alice_der = single_block_der(&alice_pem).expect("error while decoding to DER");
+        let peer_certs = PeerCerts(Some(vec![CertificateDer::from(alice_der)]));
+
+        let crl = CrlSet::empty();
+        let dto = VerifyRequest {
+            cert_pem: alice_pem,
+            resource: Resource {
+                name: "blabla".to_string(),
+                sensitivity: Sensitivity::Internal,
+            },
+            action: ActionKind::Read,
+            risk_signal: RiskSignal::Normal,
+            request_id: "1234".to_string(),
+        };
+
+        let req = build_request(dto, &crl, &peer_certs, None)
+            .expect("legit single-block alice must bind");
+        assert_eq!(req.subject.id, "alice");
     }
 }

@@ -1,12 +1,13 @@
 #![warn(clippy::pedantic)]
+use data_encoding::HEXLOWER;
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::path::Path;
-use data_encoding::HEXLOWER;
-use sha2::{Sha256, Digest};
-use zta_policy::{Subject, Role, CertStatus};
+use x509_parser::asn1_rs::{self as Asn1Err, FromDer};
+use x509_parser::certificate::X509Certificate;
 use x509_parser::error::{PEMError, X509Error};
 use x509_parser::pem::parse_x509_pem;
-use x509_parser::asn1_rs as Asn1Err;
+use zta_policy::{CertStatus, Role, Subject};
 
 // --- Identity Errors ---
 #[derive(Debug)]
@@ -16,7 +17,8 @@ pub enum IdentityError {
     Parse(X509Error),
     Pem(PEMError),
     InvalidRole(String),
-    MissingField(String),  // for CN and OU
+    MissingField(String), // for CN and OU
+    NotSingleBlock,       // more than one - fail closed
 }
 
 impl std::fmt::Display for IdentityError {
@@ -27,6 +29,7 @@ impl std::fmt::Display for IdentityError {
             IdentityError::Pem(err) => write!(f, "pem validate error: {err}"),
             IdentityError::InvalidRole(err) => write!(f, "unknown role in OU: {err}"),
             IdentityError::MissingField(err) => write!(f, "missing attribute in certificate: {err}"),
+            IdentityError::NotSingleBlock => write!(f, "expected exactly one PEM block"),
         }
     }
 }
@@ -67,11 +70,12 @@ fn parse_role(ou: &str) -> Result<Role, IdentityError> {
     }
 }
 
-pub struct CrlSet(HashSet<String>);  // basic encapsulation 'newtype' pattern
+pub struct CrlSet(HashSet<String>); // basic encapsulation 'newtype' pattern
 
 impl CrlSet {
     /// Empty set for tests / "no revocations" runs
     #[must_use]
+    #[allow(dead_code)]
     pub fn empty() -> Self {
         Self(HashSet::new())
     }
@@ -94,40 +98,42 @@ impl CrlSet {
     // --- Summarize & check contains (from load) ---
     #[must_use]
     pub fn contains(&self, fingerprint: &str) -> bool {
-        self.0.contains(&fingerprint.replace(':', "").to_lowercase())  // pattern 'newtype -> self.0 -> CrlSet'
+        self.0.contains(&fingerprint.replace(':', "").to_lowercase()) // pattern 'newtype -> self.0 -> CrlSet'
     }
 }
 
 // Main function: cert + CRL → Subject
-/// Pure parsing: PEM bytes + CRL -> Subject. Without I/O
-pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError> {
+/// Pure parsing: DER + CRL -> Subject. Without I/O
+pub fn parse_identity(der: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError> {
     // --- Parsing raw bytes (removing the PEM wrapper) & get cert ---
-    let (_, pem) = parse_x509_pem(cert_pem)?;
-    let cert = pem.parse_x509()?;
+    let (_, cert) = X509Certificate::from_der(der)?;
 
     // --- Get CN, OU, dates, fingerprint ---
-    let cn: String = cert.subject()
+    let cn: String = cert
+        .subject()
         .iter_common_name()
         .next()
         .and_then(|cn| cn.as_str().ok())
         .ok_or_else(|| IdentityError::MissingField("CN".to_string()))?
         .to_string();
-    
-    let ou: String = cert.subject()
+
+    let ou: String = cert
+        .subject()
         .iter_organizational_unit()
         .find_map(|ou| ou.as_str().ok())
         .ok_or_else(|| IdentityError::MissingField("OU".to_string()))?
         .to_string();
-    
+
     let not_before: i64 = cert.validity().not_before.timestamp();
     let not_after: i64 = cert.validity().not_after.timestamp();
 
-    let hash = Sha256::digest(&pem.contents);
+    let hash = Sha256::digest(der);
     let fingerprint = HEXLOWER.encode(&hash);
     let is_revoked = crl.contains(&fingerprint);
 
     // Trusted CA (Issuer & CN)
-    let trusted_ca = cert.issuer()
+    let trusted_ca = cert
+        .issuer()
         .iter_common_name()
         .next()
         .and_then(|cn| cn.as_str().ok())
@@ -138,7 +144,8 @@ pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, Identity
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs().cast_signed();
+        .as_secs()
+        .cast_signed();
 
     // --- Determinate CertStatus (for passing to Subject) ---
     let cert_status = if is_revoked {
@@ -152,7 +159,7 @@ pub fn parse_identity(cert_pem: &[u8], crl: &CrlSet) -> Result<Subject, Identity
     };
 
     // Get role from parser function (OU: String -> Role)
-    let role = parse_role(&ou)?;    
+    let role = parse_role(&ou)?;
 
     // Assembly Subject
     let subject = Subject {
@@ -173,17 +180,45 @@ pub fn load_identity(
     crl_path: impl AsRef<Path>,
 ) -> Result<Subject, IdentityError> {
     // Read PEM & CRL text file
-    let cert_data = std::fs::read(cert_path.as_ref())?;
+    let cert_pem = std::fs::read(cert_path.as_ref())?;
+    let der = pem_to_single_der(&cert_pem)?;
     let crl = CrlSet::load(crl_path)?;
-    parse_identity(&cert_data, &crl)
+    parse_identity(&der, &crl)
 }
 
+fn count_subslice(haystack: &[u8], needle: &[u8]) -> usize {
+    // needle must be non-empty
+    haystack.windows(needle.len()).filter(|w| *w == needle).count()
+}
+
+/// Strict PEM to DER: exactly one block, no trailing data
+/// Single parse point feeding both hashing and identity
+pub fn pem_to_single_der(pem: &[u8]) -> Result<Vec<u8>, IdentityError> {
+    // Markers in X509 & BEGIN and END should only happen once
+    if !(count_subslice(pem, b"-----BEGIN") == 1 && count_subslice(pem, b"-----END") == 1) {
+        return Err(IdentityError::NotSingleBlock);
+    }
+
+    // Parse DER bytes
+    let (rem, pem_obj) = parse_x509_pem(pem)?;
+    if !rem.trim_ascii().is_empty() {
+        return Err(IdentityError::NotSingleBlock);
+    }
+
+    // Verify that the PEM block contains exactly one valid ASN.1 structure, with no trailing data
+    let (rest, _cert) = X509Certificate::from_der(&pem_obj.contents)?;
+    if !rest.is_empty() {
+        return Err(IdentityError::NotSingleBlock);
+    }
+
+    Ok(pem_obj.contents)
+}
 
 // --- Tests ---
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use super::*;
+    use std::path::PathBuf;
 
     // Fabrics
     fn certs_dir() -> PathBuf {
