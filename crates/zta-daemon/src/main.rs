@@ -1,21 +1,21 @@
 #![warn(clippy::pedantic)]
+mod api;
 mod config;
 mod identity;
-mod api;
 mod session;
-use zta_common::tls::{PeerCerts, server_config};
+use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore};
 use axum::extract::Request;
 use clap::Parser;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
-use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
-use tower_service::Service;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore};
+use tokio::net::TcpListener;
+use tokio_rustls::TlsAcceptor;
+use tower_service::Service;
+use zta_common::tls::{PeerCerts, server_config};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PDP daemon")]
@@ -24,7 +24,7 @@ use crate::{api::AppState, config::load_policy, identity::CrlSet, session::Sessi
 struct Args {
     /// Path to the TOML file with access policies
     #[arg(short, long, value_name = "daemon.toml")]
-    config: PathBuf,  // no Option<>
+    config: PathBuf, // no Option<>
 
     /// Path to the CRL file with revoked fingerprints
     #[arg(long, value_name = "crl.txt")]
@@ -37,6 +37,7 @@ struct Args {
     /// Daemon identity (cert + key)
     #[arg(long, value_name = "daemon.pem", default_value = "lab/certs/daemon.pem")]
     tls_cert: PathBuf,
+    
     #[arg(long, value_name = "daemon.key", default_value = "lab/certs/daemon.key")]
     tls_key: PathBuf,
 
@@ -50,7 +51,7 @@ struct Args {
 
     /// Path to JSONL audit log for SIEM
     #[arg(long, value_name = "events.jsonl", default_value = "lab/siem/events.jsonl")]
-    events: PathBuf,  
+    events: PathBuf,
 }
 
 #[tokio::main]
@@ -65,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => {
             eprintln!("config error: {e}");
             std::process::exit(1);
-        },
+        }
     };
     //println!("policy loaded: {policy:?}");
 
@@ -77,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::process::exit(1);
         }
     };
-    
+
     // --- Assemble shared state & router ---
     let appstate = AppState {
         policy: Arc::new(policy),
@@ -128,9 +129,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Wrap Router so we can stuff peer_certs into request extensions
             // NOTE: We do not use this variant of `hyper_service`, as we need to obtain the `peer_certs`
             let hyper_service = hyper::service::service_fn(move |mut request: Request<Incoming>| {
-                request.extensions_mut().insert(PeerCerts(peer_certs.clone()));
-                tower_service.clone().call(request)
-            });
+                    request.extensions_mut().insert(PeerCerts(peer_certs.clone()));
+                    tower_service.clone().call(request)
+                });
 
             // HTTP engine, serves each connection with service
             let ret = Builder::new(TokioExecutor::new())

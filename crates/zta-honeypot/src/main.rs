@@ -1,10 +1,10 @@
 #![warn(clippy::pedantic)]
-use std::{error::Error, fs::OpenOptions, net::SocketAddr, path::{Path, PathBuf}};
-use axum::{Json, Router, extract::{ConnectInfo, State}, http::{Method, StatusCode, Uri}, response::{Html, IntoResponse, Response}, routing::{get, post}};
 use axum::extract::Path as UrlPath;
+use axum::{Json, Router, extract::{ConnectInfo, State}, http::{Method, StatusCode, Uri}, response::{Html, IntoResponse, Response}, routing::{get, post}};
 use clap::Parser;
 use serde_json::json;
 use std::io::Write;
+use std::{error::Error, fs::OpenOptions, net::SocketAddr, path::{Path, PathBuf}};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA Honeypot node")]
@@ -39,7 +39,7 @@ fn log_event(log: &Path, ip: &str, method: &str, path: &str, note: &str) -> std:
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    
+
     let line = json!({
         "ts": now,
         "ip": ip,
@@ -67,14 +67,16 @@ async fn index(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Html<&'static str> {
     record(&state, addr, "GET", "/", "index page");
-    Html(r#"<!DOCTYPE html>
+    Html(
+        r#"<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>ADM1N P4NEL</title></head>
 <body>
   <h1>ADM1N P4NEL v2.4</h1>
   <p>Restricted Management Interface. <a href="/admin">Sign in</a></p>
 </body>
-</html>"#)
+</html>"#,
+    )
 }
 
 /// Fake admin login page exposing links to canary backup files
@@ -83,7 +85,8 @@ async fn admin(
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
 ) -> Html<&'static str> {
     record(&state, addr, "GET", "/admin", "admin panel");
-    Html(r#"<!DOCTYPE html>
+    Html(
+        r#"<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>ADM1N P4NEL - Login</title></head>
 <body>
@@ -100,7 +103,8 @@ async fn admin(
     <li><a href="/files/passwords.txt">passwords.txt</a></li>
   </ul>
 </body>
-</html>"#)
+</html>"#,
+    )
 }
 
 /// Captures raw login payloads, logs attempted creds, and always returns 401
@@ -111,7 +115,10 @@ async fn login(
 ) -> impl IntoResponse {
     let note = format!("creds: {body}");
     record(&state, addr, "POST", "/login", &note);
-    (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid credentials" })),)
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(json!({ "error": "invalid credentials" })),
+    )
 }
 
 /// Serves allowlisted canary files from `bait_dir` and logs download attempts
@@ -126,7 +133,11 @@ async fn files(
 
     if !BAIT.contains(&name.as_str()) {
         record(&state, addr, "GET", &req_path, "canary miss");
-        return (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown bait file" }))).into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "unknown bait file" })),
+        )
+            .into_response();
     }
 
     let path = state.bait_dir.join(&name);
@@ -172,8 +183,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("Honeypot listening on http://{}", args.bind);
 
     // Enable <SocketAddr> so handlers can log peer ip
-    axum::serve(listener, build_router(
-        AppState { bait_dir: args.bait_dir, log: args.log })
-        .into_make_service_with_connect_info::<SocketAddr>()).await?;
+    axum::serve(
+        listener,
+        build_router(AppState {
+            bait_dir: args.bait_dir,
+            log: args.log,
+        })
+        .into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
     Ok(())
 }

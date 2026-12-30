@@ -1,11 +1,11 @@
 #![warn(clippy::pedantic)]
-use std::path::Path;
-use std::sync::Arc;
 use rustls::RootCertStore;
 use rustls::crypto::aws_lc_rs;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ServerConfig, WebPkiClientVerifier};
+use std::path::Path;
+use std::sync::Arc;
 
 // --- mTLS door: errors ---
 #[derive(Debug)]
@@ -83,7 +83,9 @@ pub fn server_config(
 
     // Builder, pattern 'Typestate'
     let mut config = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()?.with_client_cert_verifier(verifier).with_single_cert(certs, key)?;
+        .with_safe_default_protocol_versions()?
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(certs, key)?;
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     Ok(Arc::new(config))
 }

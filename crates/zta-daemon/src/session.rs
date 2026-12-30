@@ -1,11 +1,11 @@
 #![warn(clippy::pedantic)]
+use data_encoding::HEXLOWER;
+use rand::TryRng;
+use rand::rngs::SysRng;
+use std::collections::HashMap;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 use zta_policy::{CertStatus, Role, Subject};
-use std::sync::RwLock;
-use std::collections::HashMap;
-use rand::rngs::SysRng;
-use rand::TryRng;
-use data_encoding::HEXLOWER; 
 
 // --- 'newtype' struct for incapsulation id
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -130,8 +130,8 @@ impl SessionStore {
 // --- Tests ---
 #[cfg(test)]
 mod tests {
-use zta_policy::{CertStatus, Role, Subject};
-use super::*;
+    use super::*;
+    use zta_policy::{CertStatus, Role, Subject};
 
     // --- Fabrics ---
     fn subject() -> Subject {
@@ -145,7 +145,9 @@ use super::*;
             },
         }
     }
-    fn store() -> SessionStore { SessionStore::new() }
+    fn store() -> SessionStore {
+        SessionStore::new()
+    }
 
     #[test]
     fn create_and_get_returns_live_session() {
@@ -220,4 +222,4 @@ use super::*;
         assert!(session.remaining().is_zero());
         assert!(session.is_expired());
     }
-} 
+}

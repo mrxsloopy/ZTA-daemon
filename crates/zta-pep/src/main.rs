@@ -1,27 +1,27 @@
 #![warn(clippy::pedantic)]
 mod pdp;
-use axum::response::{IntoResponse, Response};
-use pdp::PdpClient;
-use axum::{Extension, Router};
-use axum::routing::{any, get};
-use hyper::{Method, StatusCode, Uri};
-use zta_common::RiskSignal::Normal;
-use zta_common::{ActionKind, Resource, Sensitivity, VerifyRequest, VerifyResponse, SessionCheckRequest};
-use zta_common::tls::{PeerCerts, server_config};
+use crate::pdp::PdpError;
 use axum::extract::{Request, State};
+use axum::http::HeaderMap;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, get};
+use axum::{Extension, Router};
 use clap::Parser;
+use data_encoding::{BASE64, HEXLOWER};
 use hyper::body::Incoming;
+use hyper::{Method, StatusCode, Uri};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
+use pdp::PdpClient;
+use rand::Rng;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tower_service::Service;
-use std::net::SocketAddr;
-use std::path::PathBuf;
-use data_encoding::{BASE64, HEXLOWER};
-use rand::Rng;
-use axum::http::HeaderMap;
-use crate::pdp::PdpError;
+use zta_common::RiskSignal::Normal;
+use zta_common::tls::{PeerCerts, server_config};
+use zta_common::{ActionKind, Resource, Sensitivity, SessionCheckRequest, VerifyRequest, VerifyResponse};
 
 #[derive(Parser, Debug)]
 #[command(name = "ZTA PEP node")]
@@ -163,11 +163,12 @@ async fn protect(
     let decision = match sid {
         // The client sent a non-empty X-Session-Id (fast way)
         Some(sid) => match state.pdp.check_session(&SessionCheckRequest {
-            session_id: sid.to_string(),
-            resource: resource.clone(),
-            action,
-            request_id: gen_req_id(),
-        }).await {
+                session_id: sid.to_string(),
+                resource: resource.clone(),
+                action,
+                request_id: gen_req_id(),
+            }).await
+        {
             // The session is active, and the PDP has issued a decision.
             Ok(v) => v,
             // PDP responded with HTTP 401 (fallback)
@@ -179,13 +180,13 @@ async fn protect(
         // We are proceeding with a full verification of the certificate
         None => full_verify(&state, &peer, resource, action).await?,
     };
-    
+
     // Preserve query string (e.g., `?page=2`) for upstream forwarding, falling back to path only
     let pq = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
 
     match decision {
         VerifyResponse::Allow { session_id, .. } => forward(&state, &method, pq, session_id).await,
-        VerifyResponse::Deny { reason } => Ok((StatusCode::FORBIDDEN, reason.message()).into_response()),
+        VerifyResponse::Deny { reason } => { Ok((StatusCode::FORBIDDEN, reason.message()).into_response()) }
         VerifyResponse::Redirect { honeypot, .. } => Ok((StatusCode::FOUND,
             [(axum::http::header::LOCATION, honeypot.fake_address.as_str())]).into_response()),
     }
@@ -206,14 +207,17 @@ async fn forward(
     let target_url = format!("{}{}", state.portal.trim_end_matches('/'), path);
 
     // Forward request with proxy metadata and PDP-issued session ID
-    let resp = state.forward
+    let resp = state
+        .forward
         .request(method.clone(), target_url)
         .header("X-Forwarded-Proto", "https")
-        .send().await?;
+        .send()
+        .await?;
 
     // Extract status and Content-Type before consuming `resp` with `.bytes().await`
     let status = resp.status();
-    let ctype = resp.headers()
+    let ctype = resp
+        .headers()
         .get("content-type")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
@@ -244,7 +248,7 @@ fn map_action(method: &Method) -> Option<ActionKind> {
         Method::GET => Some(ActionKind::Read),
         Method::POST => Some(ActionKind::Write),
         Method::DELETE => Some(ActionKind::Delete),
-        _ => None
+        _ => None,
     }
 }
 
@@ -256,11 +260,15 @@ fn map_resource(path: &str) -> Option<Resource> {
         return None;
     }
     match segments.as_slice() {
-        ["portal", "wiki"] => Some(Resource
-            { name: "portal".to_string(), sensitivity: Sensitivity::Internal }),
-        ["portal", "secrets"] => Some(Resource
-            { name: "portal".to_string(), sensitivity: Sensitivity::Critical }),
-        _ => None
+        ["portal", "wiki"] => Some(Resource {
+            name: "portal".to_string(),
+            sensitivity: Sensitivity::Internal,
+        }),
+        ["portal", "secrets"] => Some(Resource {
+            name: "portal".to_string(),
+            sensitivity: Sensitivity::Critical,
+        }),
+        _ => None,
     }
 }
 

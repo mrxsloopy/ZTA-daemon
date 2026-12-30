@@ -1,7 +1,7 @@
 //--- PDP-core ---
 #![warn(clippy::pedantic)]
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 // --- Subject ---
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -21,7 +21,7 @@ pub struct AccessRequest {
 
 // --- Role ---
 #[derive(Debug, Clone, PartialEq, Hash, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]  // "employee" -> Role::Employee
+#[serde(rename_all = "lowercase")] // "employee" -> Role::Employee
 pub enum Role {
     Admin,
     Contractor,
@@ -34,13 +34,20 @@ pub enum Role {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CertStatus {
     Valid {
-        expires_in_secs: u64,  // How much is left
+        expires_in_secs: u64, // How much is left
         fingerprint: String,
         trusted_ca: String,
         //allowed_scope: Vec<String>, realized in evaulate
     },
-    Expired { expired_at: i64, reason: String },  /// Unix timestamp
-    Revoked { revoked_at: i64, reason: String },
+    Expired {
+        expired_at: i64,
+        reason: String,
+    },
+    /// Unix timestamp
+    Revoked {
+        revoked_at: i64,
+        reason: String,
+    },
     Unknown,
 }
 
@@ -68,7 +75,7 @@ pub struct RequestContext {
 #[serde(tag = "risk", rename_all = "snake_case")]
 pub enum RiskSignal {
     Normal,
-    RepeatedFailures { count: u32 }
+    RepeatedFailures { count: u32 },
 }
 
 // --- Sensitivity to a specific resource ---
@@ -96,7 +103,7 @@ pub enum ActionKind {
 pub enum Decision {
     Allow { ttl_secs: u64, auth_level: AuthLevel },
     Deny { reason: DenyReason },
-    Redirect { honeypot: Honeypot, reason: DenyReason },   // honeypot redirect
+    Redirect { honeypot: Honeypot, reason: DenyReason }, // honeypot redirect
 }
 
 // --- Authorization ---
@@ -150,18 +157,24 @@ impl Policy {
         rules: HashMap<(Role, Sensitivity, ActionKind), u64>,
         honeypot: Honeypot,
         max_failed_attempts: u32,
-    ) -> Self { Self { rules, honeypot, max_failed_attempts } }
-    
+    ) -> Self {
+        Self { rules, honeypot, max_failed_attempts }
+    }
+
     #[must_use]
     pub fn demo() -> Self {
         Self {
             rules: HashMap::from([
                 ((Role::Employee, Sensitivity::Internal, ActionKind::Read), 300),
-                ((Role::Admin, Sensitivity::Critical, ActionKind::Read), 120),  
+                ((Role::Admin, Sensitivity::Critical, ActionKind::Read), 120),
                 ((Role::Contractor, Sensitivity::Public, ActionKind::Read), 250),
                 ((Role::ServiceAccount, Sensitivity::Critical, ActionKind::Read), 200),
             ]),
-            honeypot: Honeypot { id: "hp-01".to_string(), fake_address: "https://zta.admin-panel".to_string(), persona: "Admin".to_string() },
+            honeypot: Honeypot {
+                id: "hp-01".to_string(),
+                fake_address: "https://zta.admin-panel".to_string(),
+                persona: "Admin".to_string(),
+            },
             max_failed_attempts: 3,
         }
     }
@@ -173,18 +186,23 @@ impl Policy {
 pub fn evaluate(request: &AccessRequest, policy: &Policy) -> Decision {
     // --- Check Certificate ---
     match &request.subject.cert {
-        CertStatus::Revoked { .. } => return Decision::Redirect {
-            honeypot: policy.honeypot.clone(),
-            reason: DenyReason::InvalidCert,
-        }, // if "return" is missing, there'll be mismatched types
-        CertStatus::Expired { .. } | CertStatus::Unknown => return Decision::Deny {
-            reason: DenyReason::InvalidCert,
-        },
-        CertStatus::Valid { .. } => {/* identity ok, go to risk check */},
+        CertStatus::Revoked { .. } => {
+            return Decision::Redirect {
+                honeypot: policy.honeypot.clone(),
+                reason: DenyReason::InvalidCert,
+            };
+        } // if "return" is missing, there'll be mismatched types
+        CertStatus::Expired { .. } | CertStatus::Unknown => {
+            return Decision::Deny {
+                reason: DenyReason::InvalidCert,
+            };
+        }
+        CertStatus::Valid { .. } => { /* identity ok, go to risk check */ }
     }
 
     // --- Check Risks ---
-    match request.context.risk_signal {   // conditional branch (guard match pattern)
+    match request.context.risk_signal {
+        // conditional branch (guard match pattern)
         RiskSignal::RepeatedFailures { count } if count >= policy.max_failed_attempts => {
             return Decision::Redirect {
                 honeypot: policy.honeypot.clone(),
@@ -208,7 +226,9 @@ pub fn evaluate(request: &AccessRequest, policy: &Policy) -> Decision {
             ttl_secs: ttl,
             auth_level: AuthLevel::SingleFactor,
         },
-        None => Decision::Deny { reason: DenyReason::RoleActionMismatch },
+        None => Decision::Deny {
+            reason: DenyReason::RoleActionMismatch,
+        },
     }
 }
 
@@ -218,9 +238,12 @@ mod tests {
     use super::*;
     // --- Builders ---
     // Policy with rules
-    fn policy() -> Policy { Policy::demo() }
+    fn policy() -> Policy {
+        Policy::demo()
+    }
     // Default request
-    fn make_request(  // parameter declaration
+    fn make_request(
+        // parameter declaration
         role: Role,
         sensitivity: Sensitivity,
         action: ActionKind,
@@ -234,17 +257,31 @@ mod tests {
                     expires_in_secs: 300,
                     fingerprint: "aa:bb:cc:...".to_string(),
                     trusted_ca: "ZTA Demo Root CA".to_string(),
-                }
-            }, 
-            resource: Resource { name: "res".to_string(), sensitivity },
-            context: RequestContext { action, request_id: "req-01".to_string(), risk_signal: risk },
+                },
+            },
+            resource: Resource {
+                name: "res".to_string(),
+                sensitivity,
+            },
+            context: RequestContext {
+                action,
+                request_id: "req-01".to_string(),
+                risk_signal: risk,
+            },
         }
     }
     // Copy of make request, but cert - parametr
     fn request_with_cert(cert: CertStatus) -> AccessRequest {
         AccessRequest {
-            subject: Subject { id: "0x".to_string(), role: Role::Employee, cert },
-            resource: Resource { name: "res".to_string(), sensitivity: Sensitivity::Internal },
+            subject: Subject {
+                id: "0x".to_string(),
+                role: Role::Employee,
+                cert,
+            },
+            resource: Resource {
+                name: "res".to_string(),
+                sensitivity: Sensitivity::Internal,
+            },
             context: RequestContext {
                 action: ActionKind::Read,
                 request_id: "req-01".to_string(),
@@ -259,7 +296,7 @@ mod tests {
     }
 
     /* --------------------------------------------- */
-    
+
     #[test]
     fn allow_employee_reading_internal_resource() {
         let req = make_request(
@@ -269,8 +306,11 @@ mod tests {
             RiskSignal::Normal,
         );
         assert_eq!(
-            evaluate(&req, &policy()), 
-            Decision::Allow { ttl_secs: 300, auth_level: AuthLevel::SingleFactor }
+            evaluate(&req, &policy()),
+            Decision::Allow {
+                ttl_secs: 300,
+                auth_level: AuthLevel::SingleFactor
+            }
         );
     }
 
@@ -280,19 +320,27 @@ mod tests {
             Role::Employee,
             Sensitivity::Critical,
             ActionKind::Read,
-            RiskSignal::Normal
+            RiskSignal::Normal,
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Deny { reason: DenyReason::RoleActionMismatch }  
+            Decision::Deny {
+                reason: DenyReason::RoleActionMismatch
+            }
         );
     }
 
     #[test]
     fn redirect_revoked_cert() {
         assert_cert_decision(
-            CertStatus::Revoked { revoked_at: 1_000_000_000, reason: "key compromised".to_string() },
-            &Decision::Redirect { honeypot: policy().honeypot.clone(), reason: DenyReason::InvalidCert },
+            CertStatus::Revoked {
+                revoked_at: 1_000_000_000,
+                reason: "key compromised".to_string(),
+            },
+            &Decision::Redirect {
+                honeypot: policy().honeypot.clone(),
+                reason: DenyReason::InvalidCert,
+            },
         );
     }
 
@@ -306,7 +354,10 @@ mod tests {
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Allow { ttl_secs: 120, auth_level: AuthLevel::SingleFactor }
+            Decision::Allow {
+                ttl_secs: 120,
+                auth_level: AuthLevel::SingleFactor
+            }
         );
     }
 
@@ -316,11 +367,14 @@ mod tests {
             Role::Contractor,
             Sensitivity::Critical,
             ActionKind::Read,
-            RiskSignal::RepeatedFailures { count: 4 }
+            RiskSignal::RepeatedFailures { count: 4 },
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Redirect { honeypot: policy().honeypot.clone(), reason: DenyReason::SuspiciousActivity }
+            Decision::Redirect {
+                honeypot: policy().honeypot.clone(),
+                reason: DenyReason::SuspiciousActivity
+            }
         );
     }
 
@@ -334,7 +388,9 @@ mod tests {
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Deny { reason: DenyReason::RoleActionMismatch }
+            Decision::Deny {
+                reason: DenyReason::RoleActionMismatch
+            }
         );
     }
 
@@ -348,15 +404,23 @@ mod tests {
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Allow { ttl_secs: 250, auth_level: AuthLevel::SingleFactor }
+            Decision::Allow {
+                ttl_secs: 250,
+                auth_level: AuthLevel::SingleFactor
+            }
         );
     }
 
     #[test]
     fn deny_expired_certificate() {
         assert_cert_decision(
-            CertStatus::Expired { expired_at: 1_000_000_000, reason: "expired cert".to_string() },
-            &Decision::Deny { reason: DenyReason::InvalidCert }
+            CertStatus::Expired {
+                expired_at: 1_000_000_000,
+                reason: "expired cert".to_string(),
+            },
+            &Decision::Deny {
+                reason: DenyReason::InvalidCert,
+            },
         );
     }
 
@@ -364,7 +428,9 @@ mod tests {
     fn deny_unknown_certificate() {
         assert_cert_decision(
             CertStatus::Unknown,
-            &Decision::Deny { reason: DenyReason::InvalidCert }
+            &Decision::Deny {
+                reason: DenyReason::InvalidCert,
+            },
         );
     }
 
@@ -378,7 +444,10 @@ mod tests {
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Allow { ttl_secs: 200, auth_level: AuthLevel::SingleFactor }
+            Decision::Allow {
+                ttl_secs: 200,
+                auth_level: AuthLevel::SingleFactor
+            }
         );
     }
 
@@ -392,13 +461,17 @@ mod tests {
         );
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Allow { ttl_secs: 250, auth_level: AuthLevel::SingleFactor }
+            Decision::Allow {
+                ttl_secs: 250,
+                auth_level: AuthLevel::SingleFactor
+            }
         );
     }
 
     #[test]
     fn redirect_revoked_cert_before_risk_check() {
-        let req = make_request(    // the same factory, but cert default (valid)
+        let req = make_request(
+            // the same factory, but cert default (valid)
             Role::Contractor,
             Sensitivity::Critical,
             ActionKind::Read,
@@ -406,12 +479,21 @@ mod tests {
         );
         // manual substituation (sample)
         let req = AccessRequest {
-            subject: Subject { cert: CertStatus::Revoked { revoked_at: 1_000_000_000, reason: "key compromised".to_string() }, ..req.subject },
+            subject: Subject {
+                cert: CertStatus::Revoked {
+                    revoked_at: 1_000_000_000,
+                    reason: "key compromised".to_string(),
+                },
+                ..req.subject
+            },
             ..req
         };
         assert_eq!(
             evaluate(&req, &policy()),
-            Decision::Redirect { honeypot: policy().honeypot.clone(), reason: DenyReason::InvalidCert }
+            Decision::Redirect {
+                honeypot: policy().honeypot.clone(),
+                reason: DenyReason::InvalidCert
+            }
         );
     }
 }

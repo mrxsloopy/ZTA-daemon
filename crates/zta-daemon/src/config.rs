@@ -1,8 +1,8 @@
 #![warn(clippy::pedantic)]
-use zta_policy::{Policy, Role, Sensitivity, ActionKind, Honeypot};
 use serde::Deserialize;
-use std::{collections::HashMap, fs};
 use std::path::Path;
+use std::{collections::HashMap, fs};
+use zta_policy::{ActionKind, Honeypot, Policy, Role, Sensitivity};
 
 // --- Config structures ---
 #[derive(Debug, Deserialize)]
@@ -38,7 +38,7 @@ impl std::fmt::Display for ConfigError {
     }
 }
 
-impl std::error::Error for ConfigError {}   // use all standard
+impl std::error::Error for ConfigError {} // use all standard
 
 impl From<std::io::Error> for ConfigError {
     fn from(err: std::io::Error) -> Self { ConfigError::Io(err) }
@@ -46,7 +46,7 @@ impl From<std::io::Error> for ConfigError {
 impl From<toml::de::Error> for ConfigError {
     fn from(err: toml::de::Error) -> Self { ConfigError::Parse(err) }
 }
- 
+
 // --- Loading from file ---
 #[allow(dead_code)]
 pub fn load_policy(path: impl AsRef<Path>) -> Result<Policy, ConfigError> {
