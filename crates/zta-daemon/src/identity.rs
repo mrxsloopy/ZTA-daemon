@@ -18,7 +18,7 @@ pub enum IdentityError {
     Pem(PEMError),
     InvalidRole(String),
     MissingField(String), // for CN and OU
-    NotSingleBlock,       // more than one - fail closed
+    NotSingleBlock,
 }
 
 impl std::fmt::Display for IdentityError {
@@ -105,7 +105,7 @@ impl CrlSet {
 // Main function: cert + CRL → Subject
 /// Pure parsing: DER + CRL -> Subject. Without I/O
 pub fn parse_identity(der: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError> {
-    // --- Parsing raw bytes (removing the PEM wrapper) & get cert ---
+    // --- Parsing raw bytes (DER) & get cert ---
     let (_, cert) = X509Certificate::from_der(der)?;
 
     // --- Get CN, OU, dates, fingerprint ---
@@ -199,7 +199,7 @@ pub fn pem_to_single_der(pem: &[u8]) -> Result<Vec<u8>, IdentityError> {
         return Err(IdentityError::NotSingleBlock);
     }
 
-    // Parse DER bytes
+    // PEM is decoded into DER
     let (rem, pem_obj) = parse_x509_pem(pem)?;
     if !rem.trim_ascii().is_empty() {
         return Err(IdentityError::NotSingleBlock);

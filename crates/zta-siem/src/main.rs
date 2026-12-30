@@ -162,7 +162,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     println!("SIEM listening on http://{}", args.bind);
 
-    // Enable <SocketAddr> so handlers can log peer ip
     axum::serve(
         listener,
         build_router(AppState {

@@ -127,11 +127,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let stream = TokioIo::new(stream);
 
             // Wrap Router so we can stuff peer_certs into request extensions
-            // NOTE: We do not use this variant of `hyper_service`, as we need to obtain the `peer_certs`
+            // NOTE: We do not use TowerToHyperService - peer_certs must be included in the extensions
             let hyper_service = hyper::service::service_fn(move |mut request: Request<Incoming>| {
                     request.extensions_mut().insert(PeerCerts(peer_certs.clone()));
                     tower_service.clone().call(request)
-                });
+            });
 
             // HTTP engine, serves each connection with service
             let ret = Builder::new(TokioExecutor::new())

@@ -206,7 +206,7 @@ async fn forward(
     // Constructing the URL: `http://localhost:8080 + /portal/wiki?page=2`
     let target_url = format!("{}{}", state.portal.trim_end_matches('/'), path);
 
-    // Forward request with proxy metadata and PDP-issued session ID
+    // Forward request with proxy metadata and PDP-issued session ID to the client
     let resp = state
         .forward
         .request(method.clone(), target_url)

@@ -130,14 +130,14 @@ pub struct AppState {
 #[axum::debug_handler]
 async fn verify(
     State(state): State<AppState>,
-    Extension(peer): Extension<PeerCerts>, // extensions first! (FromRequestParts)
+    Extension(peer): Extension<PeerCerts>, // Json read body
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
     // Parse and validate client cert, check CRL / trusted PEP, and build the AccessRequest
     let request = build_request(dto, &state.crl, &peer, state.trusted_pep.as_deref())?;
     let decision = evaluate(&request, &state.policy); // PE issued a decision
 
-    // Run Policy Engine evaluation against the loaded policy
+    // Response to the triggering of a Policy Engine evaluation for a loaded policy
     let response = match decision {
         // repackaged, just like From
         Decision::Allow { ttl_secs, auth_level } => {
@@ -183,8 +183,8 @@ async fn check(
         context: RequestContext {
             action: dto.action,
             request_id: dto.request_id,
-            risk_signal: RiskSignal::Normal,
-        }, // For MVP RiskSignal -> Normal
+            risk_signal: RiskSignal::Normal,  // For MVP RiskSignal -> Normal
+        },
     };
 
     // Check via the PE and map the Decision into the VerifyResponse

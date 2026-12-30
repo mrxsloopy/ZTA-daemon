@@ -40,10 +40,9 @@ pub enum CertStatus {
         //allowed_scope: Vec<String>, realized in evaulate
     },
     Expired {
-        expired_at: i64,
+        expired_at: i64,  // Unix timestamp
         reason: String,
     },
-    /// Unix timestamp
     Revoked {
         revoked_at: i64,
         reason: String,
