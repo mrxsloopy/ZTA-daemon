@@ -56,7 +56,7 @@ impl PdpClient {
 
         let client = Client::builder()
             .use_rustls_tls()
-            .add_root_certificate(ca_cert)
+            .tls_certs_only([ca_cert])
             .identity(identity)
             .https_only(true)
             .timeout(Duration::from_secs(5))
