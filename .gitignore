@@ -1,2 +1,4 @@
 /target/
 /logs/
+/lab/siem/*.jsonl
+/lab/honeypot/log/*.jsonl

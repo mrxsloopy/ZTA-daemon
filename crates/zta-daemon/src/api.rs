@@ -140,7 +140,7 @@ pub struct AppState {
 #[axum::debug_handler]
 async fn verify(
     State(state): State<AppState>,
-    Extension(peer): Extension<PeerCerts>, // Json read body
+    Extension(peer): Extension<PeerCerts>, // extensions first! (FromRequestParts)
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
     // Parse and validate client cert, check CRL / trusted PEP, and build the AccessRequest

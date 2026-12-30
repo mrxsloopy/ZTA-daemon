@@ -63,7 +63,7 @@ crates/
 lab/
 ├── certs/         mini-CA + generated identities
 ├── honeypot/      canary bait files + attack log
-├── portal/        protected static resources
+├── www/           protected static resources
 └── siem/          PDP event log
 daemon.toml        policy (allowlist) + honeypot config
 start-all.sh       one-command demo stand (tmux)
