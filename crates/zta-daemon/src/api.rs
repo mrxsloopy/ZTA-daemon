@@ -8,7 +8,7 @@ use axum::{Json, Router, extract::State, routing::post};
 use data_encoding::HEXLOWER;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +40,14 @@ impl IntoResponse for ApiError {
     }
 }
 
+/// Atomic JSONL write
+fn write_jsonl(file: &mut File, value: &serde_json::Value) -> std::io::Result<()> {
+    let mut buf = value.to_string();
+    buf.push('\n');
+    file.write_all(buf.as_bytes())?;
+    Ok(())
+}
+
 /// Appends one JSONL audit record for a PDP decision (best-effort audit, like `record` in a honeypot)
 fn log_event(
     log: &Path,
@@ -65,7 +73,7 @@ fn log_event(
     });
 
     let mut file = OpenOptions::new().create(true).append(true).open(log)?;
-    writeln!(file, "{line}")
+    write_jsonl(&mut file, &line)
 }
 
 /// Logs an error to stderr only if writing to the JSONL log failed

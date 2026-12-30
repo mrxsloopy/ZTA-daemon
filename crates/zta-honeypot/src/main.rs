@@ -3,6 +3,7 @@ use axum::extract::Path as UrlPath;
 use axum::{Json, Router, extract::{ConnectInfo, State}, http::{Method, StatusCode, Uri}, response::{Html, IntoResponse, Response}, routing::{get, post}};
 use clap::Parser;
 use serde_json::json;
+use std::fs::File;
 use std::io::Write;
 use std::{error::Error, fs::OpenOptions, net::SocketAddr, path::{Path, PathBuf}};
 
@@ -32,6 +33,15 @@ struct AppState {
 }
 
 // --- Helpers ---
+
+/// Atomic JSONL write
+fn write_jsonl(file: &mut File, value: &serde_json::Value) -> std::io::Result<()> {
+    let mut buf = value.to_string();
+    buf.push('\n');
+    file.write_all(buf.as_bytes())?;
+    Ok(())
+}
+
 /// Appends a single JSONL event record
 fn log_event(log: &Path, ip: &str, method: &str, path: &str, note: &str) -> std::io::Result<()> {
     // Get current time
@@ -49,7 +59,7 @@ fn log_event(log: &Path, ip: &str, method: &str, path: &str, note: &str) -> std:
     });
 
     let mut file = OpenOptions::new().create(true).append(true).open(log)?;
-    writeln!(file, "{line}")
+    write_jsonl(&mut file, &line)
 }
 
 /// Logs an error to stderr only if writing to the JSONL log failed

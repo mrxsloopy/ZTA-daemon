@@ -14,7 +14,7 @@ mkdir -p logs lab/siem lab/honeypot/log
 : > lab/honeypot/log/honeypot.jsonl
 
 # --- Build ---
-cargo build
+cargo build --release
 
 # --- Launch: one tmux session ---
 tmux new-session -d -s zta -n daemon

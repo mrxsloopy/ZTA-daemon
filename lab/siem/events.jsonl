@@ -1,3 +1,2 @@
-{"event":"verify","resource":"portal","subject":"alice","ts":1798545278,"verdict":"allow"}
-{"event":"verify","resource":"portal","subject":"admin","ts":1798545288,"verdict":"allow"}
-{"event":"verify","resource":"portal","subject":"alice","ts":1798545653,"verdict":"deny"}
+{"event":"verify","request_id":"02b37d3eb2cefbd6800c26eaddec2892","resource":"portal","subject":"alice","ts":1798641240,"verdict":"allow"}
+{"event":"check","request_id":"09f7f09a6d9a4fd36361b9c19be76451","resource":"portal","subject":"alice","ts":1798641262,"verdict":"allow"}
