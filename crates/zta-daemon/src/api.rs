@@ -47,6 +47,7 @@ fn log_event(
     subject: &str,
     resource: &str,
     verdict: &str,
+    request_id: &str,
 ) -> std::io::Result<()> {
     // Get current time
     let now = std::time::SystemTime::now()
@@ -60,6 +61,7 @@ fn log_event(
         "subject": subject,
         "resource": resource,
         "verdict": verdict,
+        "request_id": request_id,
     });
 
     let mut file = OpenOptions::new().create(true).append(true).open(log)?;
@@ -67,8 +69,8 @@ fn log_event(
 }
 
 /// Logs an error to stderr only if writing to the JSONL log failed
-fn record_event(state: &AppState, endpoint: &str, subject: &str, resource: &str, verdict: &str) {
-    if let Err(e) = log_event(&state.events, endpoint, subject, resource, verdict) {
+fn record_event(state: &AppState, endpoint: &str, subject: &str, resource: &str, verdict: &str, request_id: &str) {
+    if let Err(e) = log_event(&state.events, endpoint, subject, resource, verdict, request_id) {
         eprintln!("event log write failed: {e}");
     }
 }
@@ -141,7 +143,12 @@ async fn verify(
     let response = match decision {
         // repackaged, just like From
         Decision::Allow { ttl_secs, auth_level } => {
-            record_event(&state, "verify", &request.subject.id, &request.resource.name, "allow");
+            record_event(&state,
+                "verify",
+                &request.subject.id,
+                &request.resource.name,
+                "allow",
+                &request.context.request_id);
             let session = state.sessions.create(&request.subject, ttl_secs);
             VerifyResponse::Allow {
                 ttl_secs,
@@ -150,11 +157,22 @@ async fn verify(
             }
         }
         Decision::Deny { reason } => {
-            record_event(&state, "verify", &request.subject.id, &request.resource.name, "deny");
+            record_event(
+                &state,
+                "verify",
+                &request.subject.id,
+                &request.resource.name,
+                "deny",
+                &request.context.request_id);
             VerifyResponse::Deny { reason }
         }
         Decision::Redirect { honeypot, reason } => {
-            record_event(&state, "verify", &request.subject.id, &request.resource.name, "redirect");
+            record_event(&state,
+                "verify",
+                &request.subject.id,
+                &request.resource.name,
+                "redirect",
+                &request.context.request_id);
             VerifyResponse::Redirect { honeypot, reason }
         }
     };
@@ -190,13 +208,37 @@ async fn check(
     // Check via the PE and map the Decision into the VerifyResponse
     let decision = evaluate(&access_req, &state.policy);
     let response = match decision {
-        Decision::Allow { auth_level, .. } => VerifyResponse::Allow {
-            ttl_secs: ttl_remaining,
-            auth_level,
-            session_id: id.as_str().to_string(),
+        Decision::Allow { auth_level, .. } => {
+            record_event(&state,
+                "check",
+                &access_req.subject.id,
+                &access_req.resource.name,
+                "allow",
+                &access_req.context.request_id);
+            VerifyResponse::Allow {
+                ttl_secs: ttl_remaining,
+                auth_level,
+                session_id: id.as_str().to_string(),
+            }
         },
-        Decision::Deny { reason } => VerifyResponse::Deny { reason },
-        Decision::Redirect { honeypot, reason } => VerifyResponse::Redirect { honeypot, reason },
+        Decision::Deny { reason } => {
+            record_event(&state,
+                "check",
+                &access_req.subject.id,
+                &access_req.resource.name,
+                "deny",
+                &access_req.context.request_id);
+            VerifyResponse::Deny { reason }
+        }
+        Decision::Redirect { honeypot, reason } => {
+            record_event(&state,
+                "check",
+                &access_req.subject.id,
+                &access_req.resource.name,
+                "redirect",
+                &access_req.context.request_id);
+            VerifyResponse::Redirect { honeypot, reason }
+        }
     };
     Ok(Json(response))
 }

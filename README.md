@@ -97,7 +97,7 @@ cargo build --release
 ./start-all.sh
 ```
 
-- *28 unit tests*
+- *30 unit tests*
 ```bash
 cargo test --workspace
 ```
