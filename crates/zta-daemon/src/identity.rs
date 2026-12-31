@@ -2,7 +2,9 @@
 use data_encoding::HEXLOWER;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 use x509_parser::asn1_rs::{self as Asn1Err, FromDer};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::error::{PEMError, X509Error};
@@ -19,6 +21,7 @@ pub enum IdentityError {
     InvalidRole(String),
     MissingField(String), // for CN and OU
     NotSingleBlock,
+    BadCrlLine(usize),
 }
 
 impl std::fmt::Display for IdentityError {
@@ -30,6 +33,7 @@ impl std::fmt::Display for IdentityError {
             IdentityError::InvalidRole(err) => write!(f, "unknown role in OU: {err}"),
             IdentityError::MissingField(err) => write!(f, "missing attribute in certificate: {err}"),
             IdentityError::NotSingleBlock => write!(f, "expected exactly one PEM block"),
+            IdentityError::BadCrlLine(err) => write!(f, "line number containing junk data: {err}"),
         }
     }
 }
@@ -83,22 +87,84 @@ impl CrlSet {
     // --- Load CRL & extract revoked fingerprint
     // NOTE: For MVP we use .txt CRL file, not X.509
     pub fn load(path: impl AsRef<Path>) -> Result<Self, IdentityError> {
-        let crl_data = std::fs::read_to_string(path.as_ref())?;
-        let mut revoked_fingerprint = HashSet::new();
-        for line in crl_data.lines() {
-            let clean_line = line.trim();
-            if clean_line.is_empty() || clean_line.starts_with('#') {
+        Self::parse(&std::fs::read_to_string(path)?)
+    }
+
+    fn parse(text: &str) -> Result<Self, IdentityError> {
+        let mut revoked = HashSet::new();
+        
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            revoked_fingerprint.insert(clean_line.replace(':', "").to_lowercase());
+            
+            let fingerprint = line.replace(':', "").to_lowercase();
+            if fingerprint.len() != 64 || !fingerprint.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err(IdentityError::BadCrlLine(i + 1));
+            }
+            revoked.insert(fingerprint);
         }
-        Ok(CrlSet(revoked_fingerprint))
+    
+        Ok(Self(revoked))
     }
 
     // --- Summarize & check contains (from load) ---
     #[must_use]
     pub fn contains(&self, fingerprint: &str) -> bool {
         self.0.contains(&fingerprint.replace(':', "").to_lowercase()) // pattern 'newtype -> self.0 -> CrlSet'
+    }
+}
+
+/// Live CRL with bounded staleness: reloads on mtime change,
+/// serves the last good set for at most `max_stale`, then fails closed
+pub struct CrlCache {
+    path: PathBuf,
+    mtime: Option<SystemTime>,
+    set: CrlSet,
+    stale_since: Option<Instant>,  // when reloads started failing, None = fresh
+    max_stale: Duration,
+}
+
+impl CrlCache {
+    /// Single read point: parse + mtime snapshot, so load() and current() cannot diverge
+    fn read_both(path: &Path) -> Result<(CrlSet, Option<SystemTime>), IdentityError> {
+        let mtime = std::fs::metadata(path)?.modified().ok();
+        let set = CrlSet::load(path)?;
+        Ok((set, mtime))
+    }
+
+    /// Initial load CRL
+    pub fn load(path: impl Into<PathBuf>, max_stale: Duration) -> Result<Self, IdentityError> {
+        let path = path.into();
+        let (set, mtime) = Self::read_both(&path)?;
+        Ok(Self { path, mtime, set, max_stale, stale_since: None })
+    }
+
+    /// Fast path is a stat() call; re-read only when mtime moves.
+    /// Only after `max_stale` of broken reloads — otherwise stale-but-trusted set
+    pub fn current(&mut self) -> Result<&CrlSet, IdentityError> {
+        let fresh = fs::metadata(&self.path).ok().and_then(|m| m.modified().ok());
+        if self.mtime.is_some() && fresh == self.mtime {
+            return Ok(&self.set);
+        }
+        match Self::read_both(&self.path) {
+            Ok((set, mtime)) => {
+                self.set = set;
+                self.mtime = mtime;
+                self.stale_since = None;
+                Ok(&self.set)
+            }
+            Err(e) => {
+                let since = self.stale_since.get_or_insert(Instant::now());
+                if since.elapsed() > self.max_stale {
+                    Err(e)
+                } else {
+                    eprintln!("crl reload failed: {e}, keeping stale set");
+                    Ok(&self.set)
+                }
+            }
+        }
     }
 }
 
@@ -219,6 +285,8 @@ pub fn pem_to_single_der(pem: &[u8]) -> Result<Vec<u8>, IdentityError> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::fs;
+    use std::time::{Duration, SystemTime};
 
     // Fabrics
     fn certs_dir() -> PathBuf {
@@ -276,4 +344,94 @@ mod tests {
         assert!(crl.contains("AA:BB:CC"));
         assert!(!crl.contains("aa:bb:dd"));
     }
+
+    fn fake_fp() -> String {
+        "aabbccdd".repeat(8)
+    }
+
+    fn fake_fp_colonized() -> String {
+        fake_fp().as_bytes().chunks(2)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join(":")
+    }
+
+    fn tmp_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("zta-crl-{}-{tag}.txt", std::process::id()))
+    }
+
+    fn bump_mtime(path: &Path) {
+        let f = fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() + Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn parse_normalizes_colon_fingerprint() {
+        // strict format: exactly 64 hex chars, junk breaks loading
+        let crl = CrlSet::parse(&fake_fp_colonized()).unwrap();
+        assert!(crl.contains(&fake_fp()));
+    }
+
+    #[test]
+    fn parse_rejects_garbage() {
+        assert!(matches!(
+            CrlSet::parse("hello world"),
+            Err(IdentityError::BadCrlLine(1))
+        ));
+    }
+
+    #[test]
+    fn parse_rejects_short_fingerprint() {
+        assert!(matches!(
+            CrlSet::parse("aabbccdd"),
+            Err(IdentityError::BadCrlLine(1))
+        ));
+    }
+
+    #[test]
+    fn cache_reloads_when_file_changes() {
+        let path = tmp_path("reload");
+        fs::write(&path, fake_fp()).unwrap();
+        let mut cache = CrlCache::load(&path, Duration::from_secs(1000)).unwrap();
+        assert!(cache.current().expect("cache not reloaded").contains(&fake_fp()));
+
+        let fp2 = "11223344".repeat(8);
+        fs::write(&path, &fp2).unwrap();
+        bump_mtime(&path);
+        assert!(cache.current().expect("failed to check").contains(&fp2));
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cache_keeps_stale_set_on_broken_file() {
+        let path = tmp_path("stale");
+        fs::write(&path, fake_fp()).unwrap();
+        let mut cache = CrlCache::load(&path, Duration::from_secs(1000)).unwrap();
+
+        fs::write(&path, "not a crl at all").unwrap();
+        bump_mtime(&path);
+
+        assert!(cache.current().expect("failed to check").contains(&fake_fp()));
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cache_load_fails_on_missing_file() {
+        assert!(CrlCache::load(tmp_path("missing"), Duration::from_secs(1000)).is_err());
+    }
+
+    #[test]
+    fn cache_fails_closed_after_max_stale() {
+        let path = tmp_path("failclosed");
+        fs::write(&path, fake_fp()).unwrap();
+        let mut cache = CrlCache::load(&path, Duration::ZERO).unwrap();
+
+        fs::write(&path, "not a crl at all").unwrap();
+        bump_mtime(&path);
+
+        assert!(cache.current().is_err());
+        let _ = fs::remove_file(&path);
+    }
+
 }

@@ -1,5 +1,5 @@
 #![warn(clippy::pedantic)]
-use crate::identity::{CrlSet, IdentityError, parse_identity, pem_to_single_der};
+use crate::identity::{CrlCache, CrlSet, IdentityError, parse_identity, pem_to_single_der};
 use crate::session::{Session, SessionStore};
 use axum::Extension;
 use axum::http::StatusCode;
@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use zta_common::tls::PeerCerts;
 use zta_common::{SessionCheckRequest, VerifyRequest, VerifyResponse};
 use zta_policy::{AccessRequest, Decision, Policy, RequestContext, RiskSignal, Subject, evaluate};
@@ -130,7 +130,7 @@ fn single_block_der(pem: &str) -> Result<Vec<u8>, ApiError> {
 #[derive(Clone)]
 pub struct AppState {
     pub(crate) policy: Arc<Policy>, // one resource, many readers
-    pub(crate) crl: Arc<CrlSet>,
+    pub(crate) crl: Arc<RwLock<CrlCache>>,
     pub(crate) sessions: Arc<SessionStore>,
     pub(crate) trusted_pep: Option<String>,
     pub(crate) events: PathBuf,
@@ -144,7 +144,10 @@ async fn verify(
     Json(dto): Json<VerifyRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
     // Parse and validate client cert, check CRL / trusted PEP, and build the AccessRequest
-    let request = build_request(dto, &state.crl, &peer, state.trusted_pep.as_deref())?;
+    // write() not read(), current() may reload the file
+    let mut cache = state.crl.write().expect("crl cache lock poisoned");
+    let crl = cache.current()?;
+    let request = build_request(dto, crl, &peer, state.trusted_pep.as_deref())?;
     let decision = evaluate(&request, &state.policy); // PE issued a decision
 
     // Response to the triggering of a Policy Engine evaluation for a loaded policy

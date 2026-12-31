@@ -3,7 +3,8 @@ mod api;
 mod config;
 mod identity;
 mod session;
-use crate::{api::AppState, config::load_policy, identity::CrlSet, session::SessionStore};
+use crate::identity::CrlCache;
+use crate::{api::AppState, config::load_policy, session::SessionStore};
 use axum::extract::Request;
 use clap::Parser;
 use hyper::body::Incoming;
@@ -12,6 +13,7 @@ use hyper_util::server::conn::auto::Builder;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 use tower_service::Service;
@@ -52,6 +54,11 @@ struct Args {
     /// Path to JSONL audit log for SIEM
     #[arg(long, value_name = "events.jsonl", default_value = "lab/siem/events.jsonl")]
     events: PathBuf,
+
+    /// How long a stale CRL may be served before requests are refused
+    #[arg(long, value_name = "SECONDS", default_value = "300")]
+    crl_max_stale: u64,
+
 }
 
 #[tokio::main]
@@ -70,9 +77,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     //println!("policy loaded: {policy:?}");
 
+    let max_stale = Duration::from_secs(args.crl_max_stale);
+
     // --- Load CRL ---
-    let crl = match CrlSet::load(&args.crl) {
-        Ok(c) => c,
+    let crl = match CrlCache::load(&args.crl, max_stale) {
+        Ok(crl) => crl,
         Err(e) => {
             eprintln!("crl load error: {e}");
             std::process::exit(1);
@@ -82,7 +91,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // --- Assemble shared state & router ---
     let appstate = AppState {
         policy: Arc::new(policy),
-        crl: Arc::new(crl),
+        crl: Arc::new(std::sync::RwLock::new(crl)),
         sessions: Arc::new(SessionStore::new()),
         trusted_pep: args.trusted_pep.map(|s| s.replace(':', "").to_lowercase()),
         events: args.events,
