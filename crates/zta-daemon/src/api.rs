@@ -1,5 +1,5 @@
 #![warn(clippy::pedantic)]
-use crate::identity::{CrlCache, CrlSet, IdentityError, parse_identity, pem_to_single_der};
+use crate::identity::{CrlCache, CrlSet, IdentityError, parse_identity, pem_to_single_der, unix_now};
 use crate::session::{Session, SessionStore};
 use axum::Extension;
 use axum::http::StatusCode;
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use zta_common::tls::PeerCerts;
 use zta_common::{SessionCheckRequest, VerifyRequest, VerifyResponse};
-use zta_policy::{AccessRequest, Decision, Policy, RequestContext, RiskSignal, Subject, evaluate};
+use zta_policy::{AccessRequest, CertStatus, Decision, Policy, RequestContext, RiskSignal, Subject, evaluate};
 
 /// API boundary errors: malformed envelope -> (400); dead session -> (401); forgery -> (401)
 #[derive(Debug)]
@@ -48,6 +48,23 @@ fn write_jsonl(file: &mut File, value: &serde_json::Value) -> std::io::Result<()
     Ok(())
 }
 
+/// Session snapshots cert status at issue time, but revocation can happen
+/// while the session is alive — this re-checks the snapshot against live CRL
+fn revalidate_cert(snapshot: &CertStatus, crl: &CrlSet) -> Result<CertStatus, IdentityError> {
+    if let CertStatus::Valid { fingerprint, .. } = snapshot && crl.contains(fingerprint) {
+        return Ok(CertStatus::Revoked {
+            revoked_at: unix_now()?,
+            reason: "revoked after session issue".to_string(),
+        });
+    }
+    Ok(snapshot.clone())
+}
+
+/// Short session id for audit logs: full id stays in memory, log gets a prefix
+fn short_id(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
 /// Appends one JSONL audit record for a PDP decision (best-effort audit, like `record` in a honeypot)
 fn log_event(
     log: &Path,
@@ -56,6 +73,7 @@ fn log_event(
     resource: &str,
     verdict: &str,
     request_id: &str,
+    session_id: &str,
 ) -> std::io::Result<()> {
     // Get current time
     let now = std::time::SystemTime::now()
@@ -70,6 +88,7 @@ fn log_event(
         "resource": resource,
         "verdict": verdict,
         "request_id": request_id,
+        "session_id": session_id,
     });
 
     let mut file = OpenOptions::new().create(true).append(true).open(log)?;
@@ -77,8 +96,16 @@ fn log_event(
 }
 
 /// Logs an error to stderr only if writing to the JSONL log failed
-fn record_event(state: &AppState, endpoint: &str, subject: &str, resource: &str, verdict: &str, request_id: &str) {
-    if let Err(e) = log_event(&state.events, endpoint, subject, resource, verdict, request_id) {
+fn record_event(
+    state: &AppState,
+    endpoint: &str,
+    subject: &str,
+    resource: &str,
+    verdict: &str,
+    request_id: &str,
+    session_id: &str
+) {
+    if let Err(e) = log_event(&state.events, endpoint, subject, resource, verdict, request_id, session_id) {
         eprintln!("event log write failed: {e}");
     }
 }
@@ -159,7 +186,8 @@ async fn verify(
                 &request.subject.id,
                 &request.resource.name,
                 "allow",
-                &request.context.request_id);
+                &request.context.request_id,
+                "");
             let session = state.sessions.create(&request.subject, ttl_secs);
             VerifyResponse::Allow {
                 ttl_secs,
@@ -174,7 +202,8 @@ async fn verify(
                 &request.subject.id,
                 &request.resource.name,
                 "deny",
-                &request.context.request_id);
+                &request.context.request_id,
+                "");
             VerifyResponse::Deny { reason }
         }
         Decision::Redirect { honeypot, reason } => {
@@ -183,7 +212,8 @@ async fn verify(
                 &request.subject.id,
                 &request.resource.name,
                 "redirect",
-                &request.context.request_id);
+                &request.context.request_id,
+                "");
             VerifyResponse::Redirect { honeypot, reason }
         }
     };
@@ -196,6 +226,10 @@ async fn check(
     State(state): State<AppState>,
     Json(dto): Json<SessionCheckRequest>,
 ) -> Result<Json<VerifyResponse>, ApiError> {
+    // write() not read(): current() may reload the file
+    let mut cache = state.crl.write().expect("crl cache lock poisoned");
+    let crl = cache.current()?;
+
     // Looking for an active session in the store
     let session = state.sessions.get(&dto.session_id).ok_or(ApiError::SessionInvalid)?;
 
@@ -203,6 +237,8 @@ async fn check(
     let ttl_remaining = session.remaining().as_secs();
     // Unboxing (move)
     let Session { id, subject_id, role, cert, .. } = session;
+
+    let cert = revalidate_cert(&cert, crl)?;
     let subject = Subject { id: subject_id, role, cert };
 
     // Assemble an AccessRequest: identity (from the session) + the request's purpose (from the DTO)
@@ -225,7 +261,8 @@ async fn check(
                 &access_req.subject.id,
                 &access_req.resource.name,
                 "allow",
-                &access_req.context.request_id);
+                &access_req.context.request_id,
+                short_id(id.as_str()));
             VerifyResponse::Allow {
                 ttl_secs: ttl_remaining,
                 auth_level,
@@ -238,7 +275,8 @@ async fn check(
                 &access_req.subject.id,
                 &access_req.resource.name,
                 "deny",
-                &access_req.context.request_id);
+                &access_req.context.request_id,
+                short_id(id.as_str()));
             VerifyResponse::Deny { reason }
         }
         Decision::Redirect { honeypot, reason } => {
@@ -247,7 +285,8 @@ async fn check(
                 &access_req.subject.id,
                 &access_req.resource.name,
                 "redirect",
-                &access_req.context.request_id);
+                &access_req.context.request_id,
+                short_id(id.as_str()));
             VerifyResponse::Redirect { honeypot, reason }
         }
     };
@@ -268,6 +307,7 @@ mod tests {
     use rustls::pki_types::{CertificateDer, pem::PemObject};
     use std::fs;
     use zta_policy::{ActionKind, Resource, Sensitivity};
+    use crate::identity::CrlSet;
     // Helpers
     fn certs_dir() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lab/certs")
@@ -340,5 +380,50 @@ mod tests {
         let req = build_request(dto, &crl, &peer_certs, None)
             .expect("legit single-block alice must bind");
         assert_eq!(req.subject.id, "alice");
+    }
+
+    fn valid_cert() -> CertStatus {
+        CertStatus::Valid {
+            expires_in_secs: 3600,
+            fingerprint: "a".repeat(64),
+            trusted_ca: "test-ca".to_string(),
+        }
+    }
+
+    #[test]
+    fn revalidate_flags_revoked_fingerprint() {
+        let cert = valid_cert();
+        let crl = CrlSet::parse(&"a".repeat(64)).unwrap();
+        let result = revalidate_cert(&cert, &crl).unwrap();
+        let CertStatus::Revoked { reason, .. } = result else {
+            panic!("expected Revoked, got {result:?}");
+        };
+        assert_eq!(reason, "revoked after session issue");
+    }
+
+    #[test]
+    fn revalidate_keeps_valid_snapshot() {
+        let cert = valid_cert();
+        let crl = CrlSet::empty();
+        let result = revalidate_cert(&cert, &crl).unwrap();
+        assert_eq!(result, cert);
+    }
+
+    #[test]
+    fn revalidate_passes_through_non_valid() {
+        let crl = CrlSet::empty();
+        let expired = CertStatus::Expired {
+            expired_at: 12345,
+            reason: "certificate expired".to_string(),
+        };
+        let unknown = CertStatus::Unknown;
+        assert_eq!(revalidate_cert(&expired, &crl).unwrap(), expired);
+        assert_eq!(revalidate_cert(&unknown, &crl).unwrap(), unknown);
+    }
+
+    #[test]
+    fn short_id_caps_prefix() {
+        assert_eq!(short_id("0123456789abcdef"), "01234567");
+        assert_eq!(short_id("abc"), "abc");   // короткая — не паникуем
     }
 }

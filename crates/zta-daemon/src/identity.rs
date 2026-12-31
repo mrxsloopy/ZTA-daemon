@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use x509_parser::asn1_rs::{self as Asn1Err, FromDer};
 use x509_parser::certificate::X509Certificate;
 use x509_parser::error::{PEMError, X509Error};
@@ -22,6 +22,7 @@ pub enum IdentityError {
     MissingField(String), // for CN and OU
     NotSingleBlock,
     BadCrlLine(usize),
+    Clock,
 }
 
 impl std::fmt::Display for IdentityError {
@@ -34,6 +35,7 @@ impl std::fmt::Display for IdentityError {
             IdentityError::MissingField(err) => write!(f, "missing attribute in certificate: {err}"),
             IdentityError::NotSingleBlock => write!(f, "expected exactly one PEM block"),
             IdentityError::BadCrlLine(err) => write!(f, "line number containing junk data: {err}"),
+            IdentityError::Clock => write!(f, "failed to get current time"),
         }
     }
 }
@@ -63,6 +65,15 @@ impl From<Asn1Err::Err<X509Error>> for IdentityError {
     }
 }
 
+/// Single source of "now", so every time check handles a broken clock the same way
+pub fn unix_now() -> Result<i64, IdentityError> {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| IdentityError::Clock)?
+        .as_secs();
+    i64::try_from(secs).map_err(|_| IdentityError::Clock)
+}
+
 // --- Parse String OU to enum Role ---
 fn parse_role(ou: &str) -> Result<Role, IdentityError> {
     match ou.trim() {
@@ -90,7 +101,7 @@ impl CrlSet {
         Self::parse(&std::fs::read_to_string(path)?)
     }
 
-    fn parse(text: &str) -> Result<Self, IdentityError> {
+    pub(crate) fn parse(text: &str) -> Result<Self, IdentityError> {
         let mut revoked = HashSet::new();
         
         for (i, line) in text.lines().enumerate() {
@@ -127,7 +138,7 @@ pub struct CrlCache {
 }
 
 impl CrlCache {
-    /// Single read point: parse + mtime snapshot, so load() and current() cannot diverge
+    /// Single read point: parse + mtime snapshot, so `load()` and `current()` cannot diverge
     fn read_both(path: &Path) -> Result<(CrlSet, Option<SystemTime>), IdentityError> {
         let mtime = std::fs::metadata(path)?.modified().ok();
         let set = CrlSet::load(path)?;
@@ -141,7 +152,7 @@ impl CrlCache {
         Ok(Self { path, mtime, set, max_stale, stale_since: None })
     }
 
-    /// Fast path is a stat() call; re-read only when mtime moves.
+    /// Fast path is a `stat()` call; re-read only when mtime moves.
     /// Only after `max_stale` of broken reloads — otherwise stale-but-trusted set
     pub fn current(&mut self) -> Result<&CrlSet, IdentityError> {
         let fresh = fs::metadata(&self.path).ok().and_then(|m| m.modified().ok());
@@ -207,11 +218,7 @@ pub fn parse_identity(der: &[u8], crl: &CrlSet) -> Result<Subject, IdentityError
         .to_string();
 
     // --- Get current time ---
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .cast_signed();
+    let now = unix_now()?;
 
     // --- Determinate CertStatus (for passing to Subject) ---
     let cert_status = if is_revoked {

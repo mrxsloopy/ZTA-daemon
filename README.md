@@ -97,7 +97,7 @@ cargo build --release
 ./start-all.sh
 ```
 
-- *30 unit tests*
+- *41 unit tests*
 ```bash
 cargo test --workspace
 ```
@@ -126,6 +126,8 @@ cargo test --workspace
 | No self-claims | Claims bound to channel: TLS peer fingerprint == body cert |
 | Least privilege | Allowlist policy `(Role, Sensitivity, Action)` |
 | Short sessions | TTL + 128-bit CSPRNG ids, live scope re-check |
+| Live revocation | CRL reloads on mtime change; sessions re-checked against it on every request |
+| Bounded staleness | Broken CRL reloads keep the last good set for `--crl-max-stale` secs, then fail closed |
 | Fail-closed | Config/CRL/TLS errors abort startup or request |
 | Deception | Redirected attackers land in a honeypot, every step is logged |
 | XSS-safe SOC | All untrusted strings escaped before rendering |
@@ -133,8 +135,6 @@ cargo test --workspace
 ## Known limitations
 
 - Session id is a bearer token (TODO: bind to peer fingerprint).
-- Cert status is snapshotted at session issue (revocation takes effect
-  within TTL at most).
 - `RiskSignal` is `Normal` in live traffic; the sensor logic is stubbed.
 
 ## License
