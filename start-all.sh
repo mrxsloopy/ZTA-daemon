@@ -20,7 +20,7 @@ cargo build --release
 tmux new-session -d -s zta -n daemon
 tmux send-keys -t zta:daemon \
   "./target/release/zta-daemon --config daemon.toml --crl lab/certs/crl.txt \
-   --trusted-pep '$FP' 2>&1 | tee logs/daemon.log" Enter
+   --trusted-pep '$FP' --crl-max-stale 5 2>&1 | tee logs/daemon.log" Enter
 
 tmux new-window -t zta -n pep
 tmux send-keys -t zta:pep \
